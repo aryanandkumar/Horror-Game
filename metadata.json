@@ -1,0 +1,6 @@
+{
+  "name": "Manjulika",
+  "description": "A first-person Indian haveli survival horror game. Explore the cursed Rajgarh Haveli, gather the four sacred exorcism relics, hide from Manjulika, and perform the Havan ritual to escape.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

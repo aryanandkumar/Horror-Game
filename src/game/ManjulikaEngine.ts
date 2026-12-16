@@ -1,0 +1,1468 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { HorrorAudioEngine } from './audioEngine';
+import {
+  AABB,
+  buildHaveliWorld,
+  DoorObject,
+  FLOOR_HEIGHT,
+  getFloorFromY,
+  getRoomAt,
+  getWalkableElevation,
+  HaveliWorld,
+  WaypointNode,
+} from './haveliMap';
+import {
+  AlmirahRig,
+  createCollectibleModel,
+  createManjulikaModel,
+  ManjulikaRig,
+} from './models';
+import { createProceduralTextures, ProceduralTextureSet } from './textures';
+import {
+  Difficulty,
+  GamePhase,
+  HudSnapshot,
+  ITEM_CATALOG,
+  ItemId,
+  LoreNote,
+  PlayerPromptTopic,
+} from './types';
+
+const PLAYER_EYE_Y = 1.68;
+const PLAYER_RADIUS = 0.38;
+const WALK_SPEED = 3.25;
+const SPRINT_SPEED = 5.35;
+
+// Pre-allocated math helpers (zero GC inside frame loop)
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _forward = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _rayOrigin = new THREE.Vector3();
+const _rayDir = new THREE.Vector3();
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class ManjulikaEngine {
+  private container: HTMLElement;
+  private onHudUpdate: (snapshot: HudSnapshot) => void;
+
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private isSoftwareGl: boolean;
+  private textures: ProceduralTextureSet;
+  private audio: HorrorAudioEngine;
+
+  private world!: HaveliWorld;
+  private manjulika!: ManjulikaRig;
+  private flashlight!: THREE.SpotLight;
+  private flashlightTarget!: THREE.Object3D;
+  private moonFill!: THREE.HemisphereLight;
+  private occluderMeshes: THREE.Object3D[] = [];
+  private interactableMeshes: THREE.Object3D[] = [];
+
+  private frameId = 0;
+  private disposed = false;
+  private clock = new THREE.Clock();
+
+  // Game State
+  private phase: GamePhase = 'menu';
+  private difficulty: Difficulty = 'normal';
+  private prana = 3;
+  private maxPrana = 3;
+  private stamina = 100;
+  private flashlightOn = true;
+  private isHiding = false;
+  private currentAlmirah: AlmirahRig | null = null;
+  private sawPlayerHide = false;
+
+  private inventory: (ItemId | null)[] = [null, null, null];
+  private selectedSlot = 0;
+  private placedRelics: ItemId[] = [];
+  private activeNote: LoreNote | null = null;
+  private mapOpen = false;
+  private talkMenuOpen = false;
+  private toastText: string | null = null;
+  private toastTimer = 0;
+  private voiceSubtitle: string | null = null;
+  private voiceSubtitleTimer = 0;
+  private promptText: string | null = null;
+  private elapsedSeconds = 0;
+  private timesHidden = 0;
+  private graceTimer = 0;
+  private jumpscareTimer = 0;
+  private victoryTimer = 0;
+
+  // Player kinematics
+  private playerPos = new THREE.Vector3(0, PLAYER_EYE_Y, 4.4);
+  private yaw = 0;
+  private pitch = 0;
+  private headBobPhase = 0;
+  private isPointerLocked = false;
+  private isDraggingLook = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+
+  // Input state
+  private keys: Record<string, boolean> = {};
+  private raycaster = new THREE.Raycaster();
+  private centerNDC = new THREE.Vector2(0, 0);
+  private currentTarget: { type: string; id?: string; label: string } | null = null;
+
+  // Manjulika AI State
+  private aiState: 'patrol' | 'investigate' | 'chase' = 'patrol';
+  private manjulikaPos = new THREE.Vector3(-12, 0, -12);
+  private manjulikaYaw = 0;
+  private currentWaypointId = 8;
+  private targetWaypointId = 6;
+  private investigatePos = new THREE.Vector3();
+  private chaseLoseTimer = 0;
+  private dangerLevel = 0;
+  private lastHudEmit = 0;
+
+  constructor(container: HTMLElement, onHudUpdate: (snapshot: HudSnapshot) => void) {
+    this.container = container;
+    this.onHudUpdate = onHudUpdate;
+    this.isSoftwareGl = detectSoftwareWebGL();
+    this.audio = new HorrorAudioEngine();
+
+    // Renderer
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    // Scene & Environment
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x060508);
+    this.scene.fog = new THREE.FogExp2(0x060508, 0.058);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // Camera
+    const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(68, aspect, 0.1, 60);
+    this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera);
+
+    // Textures & Lighting
+    this.textures = createProceduralTextures(this.renderer);
+    this.moonFill = new THREE.HemisphereLight(0x3a4361, 0x1a120d, 0.52);
+    this.scene.add(this.moonFill);
+
+    // Player Flashlight / Brass Torch
+    this.flashlight = new THREE.SpotLight(0xffe2b0, 4.2, 20, Math.PI / 5.2, 0.52, 1.4);
+    this.flashlight.castShadow = !this.isSoftwareGl;
+    this.flashlight.shadow.mapSize.width = 512;
+    this.flashlight.shadow.mapSize.height = 512;
+    this.flashlight.shadow.bias = -0.0008;
+    this.flashlightTarget = new THREE.Object3D();
+    this.flashlightTarget.position.set(0, 0, -1);
+    this.camera.add(this.flashlight);
+    this.camera.add(this.flashlightTarget);
+    this.flashlight.target = this.flashlightTarget;
+
+    // Build initial world
+    this.rebuildWorld();
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.bindEvents();
+    this.emitHud(true);
+    this.clock.start();
+    this.tick();
+  }
+
+  private disposeObject3D(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) {
+        mesh.geometry.dispose();
+      }
+      if (mesh.material) {
+        if (Array.isArray(mesh.material)) {
+          mesh.material.forEach((m) => m.dispose());
+        } else {
+          mesh.material.dispose();
+        }
+      }
+    });
+  }
+
+  private rebuildWorld(): void {
+    if (this.world) {
+      this.scene.remove(this.world.root);
+      this.disposeObject3D(this.world.root);
+    }
+    if (this.manjulika) {
+      this.scene.remove(this.manjulika.group);
+      this.disposeObject3D(this.manjulika.group);
+    }
+
+    this.world = buildHaveliWorld(this.textures);
+    this.scene.add(this.world.root);
+
+    this.manjulika = createManjulikaModel(this.textures);
+    this.scene.add(this.manjulika.group);
+
+    // Collect occluder meshes (walls + doors) & raycast interactables
+    this.occluderMeshes = [];
+    this.world.root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material instanceof THREE.MeshStandardMaterial) {
+        this.occluderMeshes.push(obj);
+      }
+    });
+
+    this.refreshInteractables();
+  }
+
+  private refreshInteractables(): void {
+    this.interactableMeshes = [];
+    this.world.doors.forEach((d) => this.interactableMeshes.push(d.interactMesh));
+    this.world.almirahs.forEach((a) => this.interactableMeshes.push(a.interactMesh));
+    this.world.collectibles.forEach((c) => {
+      if (!c.collected) this.interactableMeshes.push(c.interactMesh);
+    });
+    this.world.notes.forEach((n) => this.interactableMeshes.push(n.interactMesh));
+    this.interactableMeshes.push(this.world.havanInteractMesh);
+  }
+
+  public startNewGame(difficulty: Difficulty): void {
+    this.audio.init();
+    this.difficulty = difficulty;
+    this.prana = difficulty === 'nightmare' ? 2 : 3;
+    this.maxPrana = this.prana;
+    this.stamina = 100;
+    this.flashlightOn = true;
+    this.flashlight.intensity = 4.2;
+    this.isHiding = false;
+    this.currentAlmirah = null;
+    this.sawPlayerHide = false;
+    this.inventory = [null, null, null];
+    this.selectedSlot = 0;
+    this.placedRelics = [];
+    this.activeNote = null;
+    this.mapOpen = false;
+    this.talkMenuOpen = false;
+    this.elapsedSeconds = 0;
+    this.timesHidden = 0;
+    this.graceTimer = 2.0;
+    this.jumpscareTimer = 0;
+    this.victoryTimer = 0;
+    this.dangerLevel = 0;
+
+    this.playerPos.set(0, PLAYER_EYE_Y, 4.4);
+    this.yaw = 0;
+    this.pitch = 0;
+
+    this.rebuildWorld();
+
+    // Reset Manjulika far away in Bhandar Ghar / Natya
+    this.aiState = 'patrol';
+    this.currentWaypointId = 8;
+    this.targetWaypointId = 6;
+    this.manjulikaPos.copy(this.world.waypoints[8].pos);
+    this.manjulika.group.position.copy(this.manjulikaPos);
+    this.manjulika.group.visible = true;
+
+    this.phase = 'playing';
+    this.showToast('Explore all 3 floors, find the 4 Sacred Relics, and offer them at the Havan Kund.', 4.5);
+    this.requestPointerLockSafe();
+    this.emitHud(true);
+  }
+
+  public resumeGame(): void {
+    if (this.phase !== 'paused') return;
+    this.audio.init();
+    this.phase = 'playing';
+    this.requestPointerLockSafe();
+    this.emitHud(true);
+  }
+
+  public pauseGame(): void {
+    if (this.phase !== 'playing') return;
+    this.phase = 'paused';
+    this.mapOpen = false;
+    this.talkMenuOpen = false;
+    this.keys = {};
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock();
+    }
+    this.emitHud(true);
+  }
+
+  public returnToMenu(): void {
+    this.phase = 'menu';
+    this.keys = {};
+    this.activeNote = null;
+    this.mapOpen = false;
+    this.talkMenuOpen = false;
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock();
+    }
+    this.emitHud(true);
+  }
+
+  public toggleMute(): void {
+    this.audio.setMuted(!this.audio.isMuted());
+    this.emitHud(true);
+  }
+
+  public selectSlot(index: number): void {
+    if (index >= 0 && index < 3) {
+      this.selectedSlot = index;
+      this.emitHud(true);
+    }
+  }
+
+  public closeActiveNote(): void {
+    if (!this.activeNote) return;
+    this.activeNote = null;
+    this.requestPointerLockSafe();
+    this.emitHud(true);
+  }
+
+  public setMapOpen(open: boolean): void {
+    if (this.phase !== 'playing') return;
+    this.mapOpen = open;
+    if (open) {
+      this.talkMenuOpen = false;
+      this.keys = {};
+      if (document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock();
+      }
+    } else {
+      this.requestPointerLockSafe();
+    }
+    this.emitHud(true);
+  }
+
+  public toggleMap(): void {
+    this.setMapOpen(!this.mapOpen);
+  }
+
+  public setTalkMenuOpen(open: boolean): void {
+    if (this.phase !== 'playing') return;
+    this.talkMenuOpen = open;
+    if (open) {
+      this.mapOpen = false;
+      this.keys = {};
+      if (document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock();
+      }
+    } else {
+      this.requestPointerLockSafe();
+    }
+    this.emitHud(true);
+  }
+
+  public toggleTalkMenu(): void {
+    this.setTalkMenuOpen(!this.talkMenuOpen);
+  }
+
+  public talkToManjulika(topic: PlayerPromptTopic): void {
+    if (this.phase !== 'playing') return;
+    this.audio.init();
+    this.talkMenuOpen = false;
+    const dist = this.manjulikaPos.distanceTo(this.playerPos);
+    const prox = THREE.MathUtils.clamp(1 - dist / 22, 0, 1);
+    const reply = this.audio.respondToPlayer(topic, prox);
+    this.showVoiceSubtitle(reply, 5.2);
+
+    const playerHiddenSafe = this.isHiding && !this.sawPlayerHide;
+    if (!playerHiddenSafe && this.aiState !== 'chase') {
+      this.aiState = 'investigate';
+      this.investigatePos.set(
+        this.playerPos.x,
+        this.playerPos.y - PLAYER_EYE_Y,
+        this.playerPos.z
+      );
+    }
+    this.requestPointerLockSafe();
+    this.emitHud(true);
+  }
+
+  public requestPointerLockSafe(): void {
+    try {
+      const el = this.renderer.domElement;
+      if (document.pointerLockElement !== el && el.requestPointerLock) {
+        const res = el.requestPointerLock() as unknown as Promise<void> | undefined;
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {
+            // Iframe fallback: drag-to-look + arrow keys remain active
+          });
+        }
+      }
+    } catch {
+      // Ignore pointer lock rejection in sandboxed environments
+    }
+  }
+
+  private showToast(msg: string, duration = 3.0): void {
+    this.toastText = msg;
+    this.toastTimer = duration;
+    this.emitHud(true);
+  }
+
+  private showVoiceSubtitle(sub: string | null, duration = 4.2): void {
+    if (!sub) return;
+    this.voiceSubtitle = sub;
+    this.voiceSubtitleTimer = duration;
+    this.emitHud(true);
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('mousemove', this.onMouseMove);
+
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('mousedown', this.onCanvasMouseDown);
+    window.addEventListener('mouseup', this.onMouseUp);
+    canvas.addEventListener('webglcontextlost', this.onContextLost);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored);
+  }
+
+  private unbindEvents(): void {
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('mousemove', this.onMouseMove);
+
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('mousedown', this.onCanvasMouseDown);
+    window.removeEventListener('mouseup', this.onMouseUp);
+    canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+  }
+
+  private onContextLost = (e: Event) => {
+    e.preventDefault();
+  };
+
+  private onContextRestored = () => {
+    this.rebuildWorld();
+  };
+
+  private onResize = () => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private onPointerLockChange = () => {
+    this.isPointerLocked = document.pointerLockElement === this.renderer.domElement;
+    this.emitHud(true);
+  };
+
+  private onCanvasMouseDown = (e: MouseEvent) => {
+    if (this.phase !== 'playing' || this.activeNote || this.mapOpen || this.talkMenuOpen) return;
+    this.audio.init();
+    if (!this.isPointerLocked) {
+      this.requestPointerLockSafe();
+      this.isDraggingLook = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+    } else if (e.button === 0) {
+      this.triggerInteract();
+    }
+  };
+
+  private onMouseUp = () => {
+    this.isDraggingLook = false;
+  };
+
+  private onMouseMove = (e: MouseEvent) => {
+    if (this.phase !== 'playing' || this.activeNote || this.mapOpen || this.talkMenuOpen) return;
+
+    let dx = 0;
+    let dy = 0;
+    if (this.isPointerLocked) {
+      dx = e.movementX;
+      dy = e.movementY;
+    } else if (this.isDraggingLook) {
+      dx = e.clientX - this.lastPointerX;
+      dy = e.clientY - this.lastPointerY;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+    } else {
+      return;
+    }
+
+    const sensitivity = 0.0022;
+    this.yaw -= dx * sensitivity;
+    this.pitch -= dy * sensitivity;
+
+    if (this.isHiding && this.currentAlmirah) {
+      // Constrain peek angle inside Almirah
+      const base = this.currentAlmirah.lookAngle;
+      const diff = Math.atan2(Math.sin(this.yaw - base), Math.cos(this.yaw - base));
+      const clamped = THREE.MathUtils.clamp(diff, -0.58, 0.58);
+      this.yaw = base + clamped;
+      this.pitch = THREE.MathUtils.clamp(this.pitch, -0.45, 0.45);
+    } else {
+      this.pitch = THREE.MathUtils.clamp(this.pitch, -1.35, 1.35);
+    }
+  };
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    this.keys[e.code] = true;
+
+    if (this.activeNote) {
+      if (e.code === 'Escape' || e.code === 'KeyE') {
+        e.preventDefault();
+        this.closeActiveNote();
+      }
+      return;
+    }
+
+    if (this.mapOpen) {
+      if (e.code === 'Escape' || e.code === 'KeyM') {
+        e.preventDefault();
+        this.setMapOpen(false);
+      }
+      return;
+    }
+
+    if (this.talkMenuOpen) {
+      if (e.code === 'Escape' || e.code === 'KeyV') {
+        e.preventDefault();
+        this.setTalkMenuOpen(false);
+      } else if (e.code === 'Digit1') {
+        this.talkToManjulika('where');
+      } else if (e.code === 'Digit2') {
+        this.talkToManjulika('story');
+      } else if (e.code === 'Digit3') {
+        this.talkToManjulika('leave');
+      } else if (e.code === 'Digit4') {
+        this.talkToManjulika('forgive');
+      }
+      return;
+    }
+
+    if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (this.phase === 'playing') {
+        this.pauseGame();
+      } else if (this.phase === 'paused') {
+        this.resumeGame();
+      }
+      return;
+    }
+
+    if (this.phase !== 'playing') return;
+
+    if (e.code === 'KeyF') {
+      this.flashlightOn = !this.flashlightOn;
+      this.emitHud(true);
+    } else if (e.code === 'KeyE') {
+      this.triggerInteract();
+    } else if (e.code === 'KeyG') {
+      this.dropSelectedItem();
+    } else if (e.code === 'KeyM') {
+      e.preventDefault();
+      this.toggleMap();
+    } else if (e.code === 'KeyV') {
+      e.preventDefault();
+      this.toggleTalkMenu();
+    } else if (e.code === 'Digit1') {
+      this.selectSlot(0);
+    } else if (e.code === 'Digit2') {
+      this.selectSlot(1);
+    } else if (e.code === 'Digit3') {
+      this.selectSlot(2);
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keys[e.code] = false;
+  };
+
+  private dropSelectedItem(): void {
+    if (this.isHiding) return;
+    const itemId = this.inventory[this.selectedSlot];
+    if (!itemId) return;
+
+    this.inventory[this.selectedSlot] = null;
+    const dropPos = this.playerPos.clone();
+    dropPos.y = this.playerPos.y - PLAYER_EYE_Y + 0.08;
+    _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    dropPos.addScaledVector(_forward, 0.75);
+
+    const model = createCollectibleModel(itemId, this.textures);
+    model.position.copy(dropPos);
+    this.world.root.add(model);
+
+    const hit = new THREE.Mesh(
+      new THREE.BoxGeometry(0.55, 0.55, 0.55),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hit.position.copy(dropPos).add(new THREE.Vector3(0, 0.2, 0));
+    hit.userData = { interactType: 'item', itemId };
+    this.world.root.add(hit);
+
+    this.world.collectibles.push({
+      itemId,
+      group: model,
+      interactMesh: hit,
+      collected: false,
+      baseY: dropPos.y,
+    });
+    this.refreshInteractables();
+    this.showToast(`Dropped ${ITEM_CATALOG[itemId].name}`);
+    this.emitHud(true);
+  }
+
+  public triggerInteract(): void {
+    if (this.phase !== 'playing') return;
+
+    // Exit Almirah if currently hiding
+    if (this.isHiding && this.currentAlmirah) {
+      this.isHiding = false;
+      this.playerPos.copy(this.currentAlmirah.exitPosition);
+      this.currentAlmirah.openAmount = 1;
+      this.currentAlmirah = null;
+      this.sawPlayerHide = false;
+      this.audio.playDoorCreak();
+      this.emitHud(true);
+      return;
+    }
+
+    if (!this.currentTarget) return;
+
+    const { type, id } = this.currentTarget;
+
+    if (type === 'door' && id) {
+      const door = this.world.doors.find((d) => d.id === id);
+      if (door) this.interactWithDoor(door);
+    } else if (type === 'almirah' && id) {
+      const alm = this.world.almirahs.find((a) => a.id === id);
+      if (alm) this.enterAlmirah(alm);
+    } else if (type === 'item' && id) {
+      this.collectItem(id as ItemId);
+    } else if (type === 'note' && id) {
+      const noteObj = this.world.notes.find((n) => n.note.id === id);
+      if (noteObj) {
+        this.activeNote = noteObj.note;
+        if (document.pointerLockElement === this.renderer.domElement) {
+          document.exitPointerLock();
+        }
+        this.emitHud(true);
+      }
+    } else if (type === 'havan') {
+      this.interactWithHavan();
+    }
+  }
+
+  private interactWithDoor(door: DoorObject): void {
+    if (door.sealed) {
+      this.audio.playLockedRattle();
+      this.showToast('The Mukhya Dwar is sealed shut by dark tantra. Complete the Havan ritual first.', 3.2);
+      return;
+    }
+
+    if (door.lockedBy) {
+      const keyIdx = this.inventory.indexOf(door.lockedBy);
+      if (keyIdx !== -1) {
+        const keyName = ITEM_CATALOG[door.lockedBy].name;
+        this.inventory[keyIdx] = null;
+        door.lockedBy = null;
+        door.isOpen = true;
+        door.targetAngle = Math.PI / 2.1;
+        this.audio.playPickup(false);
+        this.audio.playDoorCreak();
+        this.showToast(`Unlocked ${door.label} (${keyName} used)`, 3.2);
+        const line = this.audio.speakManjulika('door_unlocked', 0.85, true);
+        this.showVoiceSubtitle(line, 4.4);
+        this.emitHud(true);
+      } else {
+        this.audio.playLockedRattle();
+        this.showToast(`Locked — Requires ${ITEM_CATALOG[door.lockedBy].name}`, 2.5);
+      }
+      return;
+    }
+
+    door.isOpen = !door.isOpen;
+    door.targetAngle = door.isOpen ? Math.PI / 2.1 : 0;
+    this.audio.playDoorCreak();
+  }
+
+  private enterAlmirah(alm: AlmirahRig): void {
+    this.isHiding = true;
+    this.currentAlmirah = alm;
+    this.timesHidden += 1;
+    this.flashlightOn = false;
+    this.sawPlayerHide = this.aiState === 'chase' && this.canManjulikaSeePlayer();
+    this.playerPos.copy(alm.hidePosition);
+    this.yaw = alm.lookAngle;
+    this.pitch = 0;
+    alm.openAmount = 0.08;
+    this.audio.playDoorCreak();
+    if (this.sawPlayerHide) {
+      this.showToast('She saw you enter the Almirah!', 2.5);
+    } else {
+      this.showToast('Hidden inside Almirah — Press [E] to exit', 2.5);
+    }
+    this.emitHud(true);
+  }
+
+  private collectItem(itemId: ItemId): void {
+    const emptyIdx = this.inventory.indexOf(null);
+    if (emptyIdx === -1) {
+      this.showToast('Inventory full! Press [G] to drop an item or place relics at Havan Kund.', 3.2);
+      return;
+    }
+
+    const col = this.world.collectibles.find((c) => c.itemId === itemId && !c.collected);
+    if (!col) return;
+
+    col.collected = true;
+    col.group.visible = false;
+    this.world.root.remove(col.interactMesh);
+    this.refreshInteractables();
+
+    this.inventory[emptyIdx] = itemId;
+    this.selectedSlot = emptyIdx;
+
+    const meta = ITEM_CATALOG[itemId];
+    this.audio.playPickup(meta.kind === 'relic');
+    this.showToast(`Collected ${meta.name}`, 2.8);
+    if (meta.kind === 'relic') {
+      const line = this.audio.speakManjulika('relic_taken', 0.8, true);
+      this.showVoiceSubtitle(line, 4.2);
+    }
+    this.emitHud(true);
+  }
+
+  private interactWithHavan(): void {
+    if (this.placedRelics.length >= 4) {
+      // Final Exorcism Ignition!
+      this.audio.playTempleBell();
+      this.audio.playExorcismVictory();
+      const line = this.audio.speakManjulika('exorcism', 1.0, true);
+      this.showVoiceSubtitle(line, 4.5);
+      this.phase = 'victory';
+      this.victoryTimer = 0;
+      if (document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock();
+      }
+      this.emitHud(true);
+      return;
+    }
+
+    // Check selected slot first, otherwise any relic in inventory
+    let offerSlot = -1;
+    const sel = this.inventory[this.selectedSlot];
+    if (sel && ITEM_CATALOG[sel].kind === 'relic') {
+      offerSlot = this.selectedSlot;
+    } else {
+      offerSlot = this.inventory.findIndex((id) => id !== null && ITEM_CATALOG[id].kind === 'relic');
+    }
+
+    if (offerSlot === -1) {
+      this.showToast(
+        `Offer all 4 Sacred Relics here (${this.placedRelics.length}/4 placed).`,
+        3.0
+      );
+      return;
+    }
+
+    const relicId = this.inventory[offerSlot]!;
+    this.inventory[offerSlot] = null;
+    const slotIdx = this.placedRelics.length;
+    this.placedRelics.push(relicId);
+
+    // Place 3D relic model onto corresponding Havan Kund corner pedestal
+    const ped = this.world.havanKund.pedestalMeshes[slotIdx];
+    if (ped) {
+      const displayMesh = createCollectibleModel(relicId, this.textures);
+      displayMesh.position.set(0, 0.6, 0);
+      displayMesh.scale.setScalar(0.85);
+      ped.add(displayMesh);
+    }
+
+    this.audio.playTempleBell();
+
+    if (this.placedRelics.length >= 4) {
+      this.showToast('All 4 Relics placed! Interact with the Havan Kund to banish Manjulika!', 4.5);
+    } else {
+      this.showToast(
+        `Offered ${ITEM_CATALOG[relicId].name} (${this.placedRelics.length}/4)`,
+        3.0
+      );
+    }
+    this.emitHud(true);
+  }
+
+  private tick = () => {
+    if (this.disposed) return;
+
+    const dt = Math.min(this.clock.getDelta(), 0.08);
+    const elapsed = this.clock.getElapsedTime();
+
+    if (this.phase === 'playing' && !this.activeNote && !this.mapOpen && !this.talkMenuOpen) {
+      this.elapsedSeconds += dt;
+      if (this.graceTimer > 0) this.graceTimer = Math.max(0, this.graceTimer - dt);
+      if (this.toastTimer > 0) {
+        this.toastTimer -= dt;
+        if (this.toastTimer <= 0) this.toastText = null;
+      }
+      if (this.voiceSubtitleTimer > 0) {
+        this.voiceSubtitleTimer -= dt;
+        if (this.voiceSubtitleTimer <= 0) this.voiceSubtitle = null;
+      }
+
+      this.updatePlayer(dt, elapsed);
+      this.updateInteractionRaycast();
+      this.updateManjulikaAI(dt, elapsed);
+    } else if (this.phase === 'jumpscare') {
+      this.updateJumpscare(dt, elapsed);
+    } else if (this.phase === 'victory') {
+      this.updateVictory(dt, elapsed);
+    } else if (this.phase === 'menu') {
+      // Gentle atmospheric flyover around the Havan Kund
+      const angle = elapsed * 0.14;
+      this.camera.position.set(Math.sin(angle) * 4.5, 2.1, Math.cos(angle) * 4.5);
+      this.camera.lookAt(0, 0.85, 0);
+    }
+
+    this.updateWorldAnimations(dt, elapsed);
+    this.renderer.render(this.scene, this.camera);
+
+    const now = performance.now();
+    if (now - this.lastHudEmit > 90) {
+      this.emitHud(false);
+      this.lastHudEmit = now;
+    }
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private updatePlayer(dt: number, elapsed: number): void {
+    // Keyboard look fallback (ArrowLeft / ArrowRight)
+    const turnSpeed = 2.1;
+    if (this.keys['ArrowLeft']) this.yaw += turnSpeed * dt;
+    if (this.keys['ArrowRight']) this.yaw -= turnSpeed * dt;
+
+    if (this.isHiding && this.currentAlmirah) {
+      this.camera.position.lerp(this.currentAlmirah.hidePosition, 1 - Math.exp(-10 * dt));
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      this.flashlight.intensity = THREE.MathUtils.damp(this.flashlight.intensity, 0, 12, dt);
+      this.stamina = Math.min(100, this.stamina + 20 * dt);
+      return;
+    }
+
+    const moveF =
+      (this.keys['KeyW'] || this.keys['ArrowUp'] ? 1 : 0) -
+      (this.keys['KeyS'] || this.keys['ArrowDown'] ? 1 : 0);
+    const moveR = (this.keys['KeyD'] ? 1 : 0) - (this.keys['KeyA'] ? 1 : 0);
+
+    const wantsSprint =
+      (this.keys['ShiftLeft'] || this.keys['ShiftRight']) &&
+      (moveF !== 0 || moveR !== 0) &&
+      this.stamina > 2;
+
+    if (wantsSprint) {
+      this.stamina = Math.max(0, this.stamina - 24 * dt);
+    } else {
+      this.stamina = Math.min(100, this.stamina + 16 * dt);
+    }
+
+    const speed = wantsSprint ? SPRINT_SPEED : WALK_SPEED;
+
+    if (moveF !== 0 || moveR !== 0) {
+      _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
+      _v1.set(0, 0, 0)
+        .addScaledVector(_forward, moveF)
+        .addScaledVector(_right, moveR)
+        .normalize()
+        .multiplyScalar(speed * dt);
+
+      this.moveWithCollision(_v1.x, _v1.z);
+
+      this.headBobPhase += dt * (wantsSprint ? 13 : 8.5);
+      this.audio.playFootstep(wantsSprint);
+    } else {
+      this.headBobPhase = 0;
+    }
+
+    // Smoothly track Ground / First Floor / Basement staircase elevation
+    const currentFeetY = this.playerPos.y - PLAYER_EYE_Y;
+    const targetFeetY = getWalkableElevation(this.playerPos.x, this.playerPos.z, currentFeetY);
+    const nextFeetY = THREE.MathUtils.damp(currentFeetY, targetFeetY, 22, dt);
+    this.playerPos.y = nextFeetY + PLAYER_EYE_Y;
+
+    const bobOffset = moveF !== 0 || moveR !== 0 ? Math.sin(this.headBobPhase) * 0.042 : 0;
+    this.camera.position.set(this.playerPos.x, this.playerPos.y + bobOffset, this.playerPos.z);
+
+    // Subtle terror camera tremble when Manjulika is very close
+    const shake = this.dangerLevel > 0.6 ? (this.dangerLevel - 0.6) * 0.015 : 0;
+    this.camera.rotation.set(
+      this.pitch + Math.sin(elapsed * 29) * shake,
+      this.yaw + Math.cos(elapsed * 23) * shake,
+      0,
+      'YXZ'
+    );
+
+    // Flashlight intensity & eerie flicker near Manjulika
+    let targetFlash = this.flashlightOn ? 4.2 : 0;
+    if (this.flashlightOn && this.dangerLevel > 0.45) {
+      const flicker = Math.sin(elapsed * 37) * Math.cos(elapsed * 19);
+      if (flicker > 0.35) targetFlash = 0.6;
+    }
+    this.flashlight.intensity = THREE.MathUtils.damp(this.flashlight.intensity, targetFlash, 18, dt);
+  }
+
+  private moveWithCollision(dx: number, dz: number): void {
+    // Resolve X axis then Z axis for clean wall sliding
+    const nextX = this.playerPos.x + dx;
+    if (!this.collidesAt(nextX, this.playerPos.z)) {
+      this.playerPos.x = nextX;
+    }
+    const nextZ = this.playerPos.z + dz;
+    if (!this.collidesAt(this.playerPos.x, nextZ)) {
+      this.playerPos.z = nextZ;
+    }
+  }
+
+  private collidesAt(x: number, z: number): boolean {
+    const r = PLAYER_RADIUS;
+    const feetY = this.playerPos.y - PLAYER_EYE_Y;
+    for (const box of this.world.colliders) {
+      // Only test colliders overlapping the player's current floor/elevation band
+      if (feetY + 1.65 <= box.minY || feetY + 0.35 >= box.maxY) continue;
+
+      // Skip open door colliders
+      if (box.id) {
+        const door = this.world.doors.find((d) => d.id === box.id);
+        if (door && door.isOpen) continue;
+      }
+      const closestX = THREE.MathUtils.clamp(x, box.minX, box.maxX);
+      const closestZ = THREE.MathUtils.clamp(z, box.minZ, box.maxZ);
+      const distSq = (x - closestX) ** 2 + (z - closestZ) ** 2;
+      if (distSq < r * r) return true;
+    }
+    return false;
+  }
+
+  private updateInteractionRaycast(): void {
+    if (this.isHiding) {
+      this.currentTarget = { type: 'almirah_exit', label: '[E] Exit Almirah' };
+      this.promptText = '[E] Exit Almirah';
+      return;
+    }
+
+    this.raycaster.setFromCamera(this.centerNDC, this.camera);
+    this.raycaster.far = 3.2;
+    const hits = this.raycaster.intersectObjects(this.interactableMeshes, false);
+
+    if (hits.length === 0) {
+      this.currentTarget = null;
+      this.promptText = null;
+      return;
+    }
+
+    const data = hits[0].object.userData;
+    if (data.interactType === 'door') {
+      const door = this.world.doors.find((d) => d.id === data.doorId);
+      if (door) {
+        let label = door.isOpen ? `[E] Close ${door.label}` : `[E] Open ${door.label}`;
+        if (door.sealed) {
+          label = `Sealed — Complete the Havan Exorcism to Escape`;
+        } else if (door.lockedBy) {
+          const hasKey = this.inventory.includes(door.lockedBy);
+          label = hasKey
+            ? `[E] Unlock ${door.label} (${ITEM_CATALOG[door.lockedBy].name})`
+            : `Locked — Needs ${ITEM_CATALOG[door.lockedBy].name}`;
+        }
+        this.currentTarget = { type: 'door', id: door.id, label };
+        this.promptText = label;
+        return;
+      }
+    } else if (data.interactType === 'almirah') {
+      const label = '[E] Hide in Almirah';
+      this.currentTarget = { type: 'almirah', id: data.almirahId, label };
+      this.promptText = label;
+      return;
+    } else if (data.interactType === 'item') {
+      const meta = ITEM_CATALOG[data.itemId as ItemId];
+      const label = `[E] Take ${meta.name}`;
+      this.currentTarget = { type: 'item', id: data.itemId, label };
+      this.promptText = label;
+      return;
+    } else if (data.interactType === 'note') {
+      const note = this.world.notes.find((n) => n.note.id === data.noteId)?.note;
+      const label = `[E] Read ${note?.title ?? 'Note'}`;
+      this.currentTarget = { type: 'note', id: data.noteId, label };
+      this.promptText = label;
+      return;
+    } else if (data.interactType === 'havan') {
+      let label = `Havan Kund (${this.placedRelics.length}/4 Relics Offered)`;
+      if (this.placedRelics.length >= 4) {
+        label = '[E] Perform Exorcism Ritual';
+      } else {
+        const hasRelic = this.inventory.some((id) => id !== null && ITEM_CATALOG[id].kind === 'relic');
+        if (hasRelic) label = '[E] Offer Sacred Relic to Havan Kund';
+      }
+      this.currentTarget = { type: 'havan', label };
+      this.promptText = label;
+      return;
+    }
+
+    this.currentTarget = null;
+    this.promptText = null;
+  }
+
+  private canManjulikaSeePlayer(): boolean {
+    const playerFeetY = this.playerPos.y - PLAYER_EYE_Y;
+    if (Math.abs(this.manjulikaPos.y - playerFeetY) > 2.3) return false;
+
+    _rayOrigin.set(this.manjulikaPos.x, this.manjulikaPos.y + 1.55, this.manjulikaPos.z);
+    _v1.set(this.playerPos.x, this.playerPos.y - 0.12, this.playerPos.z);
+    const dist = _rayOrigin.distanceTo(_v1);
+    const maxSight = this.flashlightOn ? 14.5 : 8.2;
+    if (dist > maxSight) return false;
+
+    _rayDir.copy(_v1).sub(_rayOrigin).normalize();
+    this.raycaster.set(_rayOrigin, _rayDir);
+    this.raycaster.far = dist - 0.25;
+    const hits = this.raycaster.intersectObjects(this.occluderMeshes, false);
+
+    // Check if any hit belongs to an open door (ignore open doors)
+    for (const h of hits) {
+      if (h.object.userData?.interactType === 'door') {
+        const door = this.world.doors.find((d) => d.id === h.object.userData.doorId);
+        if (door && door.isOpen) continue;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  private findNextWaypointTowards(goalPos: THREE.Vector3): number {
+    // Find nearest waypoint to Manjulika & nearest to goal (3D distance across floors)
+    const wps = this.world.waypoints;
+    let startId = this.currentWaypointId;
+    let bestStartDist = Infinity;
+    let goalId = 0;
+    let bestGoalDist = Infinity;
+
+    for (const wp of wps) {
+      const ds = wp.pos.distanceToSquared(this.manjulikaPos);
+      if (ds < bestStartDist) {
+        bestStartDist = ds;
+        startId = wp.id;
+      }
+      const dg = wp.pos.distanceToSquared(goalPos);
+      if (dg < bestGoalDist) {
+        bestGoalDist = dg;
+        goalId = wp.id;
+      }
+    }
+
+    if (startId === goalId) return goalId;
+
+    // BFS shortest path across Ground Floor, First Floor, and Basement
+    const queue: number[][] = [[startId]];
+    const visited = new Set<number>([startId]);
+
+    while (queue.length > 0) {
+      const path = queue.shift()!;
+      const curr = path[path.length - 1];
+      if (curr === goalId) {
+        return path[1] ?? goalId;
+      }
+      for (const next of wps[curr].neighbors) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          queue.push([...path, next]);
+        }
+      }
+    }
+    return startId;
+  }
+
+  private isWaypointDoorLocked(wp: WaypointNode): boolean {
+    if (wp.room === 'shayan') {
+      const d = this.world.doors.find((door) => door.id === 'door_shayan');
+      return Boolean(d?.lockedBy);
+    }
+    if (wp.room === 'sanctum') {
+      const d = this.world.doors.find((door) => door.id === 'door_sanctum');
+      return Boolean(d?.lockedBy);
+    }
+    if (wp.room === 'kala_jadu') {
+      const d = this.world.doors.find((door) => door.id === 'door_base_kalajadu');
+      return Boolean(d?.lockedBy);
+    }
+    return false;
+  }
+
+  private updateManjulikaAI(dt: number, elapsed: number): void {
+    const playerFeetY = this.playerPos.y - PLAYER_EYE_Y;
+    const horizDist = Math.hypot(
+      this.manjulikaPos.x - this.playerPos.x,
+      this.manjulikaPos.z - this.playerPos.z
+    );
+    const vertDist = Math.abs(this.manjulikaPos.y - playerFeetY);
+    const distToPlayer = Math.hypot(horizDist, vertDist);
+
+    const playerHiddenSafe = this.isHiding && !this.sawPlayerHide;
+    const canSee = !playerHiddenSafe && this.graceTimer <= 0 && this.canManjulikaSeePlayer();
+
+    const isSprinting =
+      !this.isHiding &&
+      (this.keys['ShiftLeft'] || this.keys['ShiftRight']) &&
+      (this.keys['KeyW'] || this.keys['KeyA'] || this.keys['KeyS'] || this.keys['KeyD']);
+
+    const prevState = this.aiState;
+    if (canSee) {
+      this.aiState = 'chase';
+      this.chaseLoseTimer = 4.2;
+      this.investigatePos.set(this.playerPos.x, playerFeetY, this.playerPos.z);
+    } else if (this.aiState === 'chase') {
+      this.chaseLoseTimer -= dt;
+      if (this.chaseLoseTimer <= 0 || playerHiddenSafe) {
+        this.aiState = 'patrol';
+      }
+    } else if (isSprinting && distToPlayer < 11.5 && !playerHiddenSafe && this.graceTimer <= 0) {
+      this.aiState = 'investigate';
+      this.investigatePos.set(this.playerPos.x, playerFeetY, this.playerPos.z);
+    }
+
+    // Proximity, Crying & Spoken Voice Dialogue cues
+    const prox = THREE.MathUtils.clamp(1 - distToPlayer / 20, 0, 1);
+    this.dangerLevel = this.aiState === 'chase' ? Math.max(0.65, prox) : prox * 0.85;
+    this.audio.playGhungroo(prox, this.aiState === 'chase');
+    this.audio.playHeartbeat(this.dangerLevel);
+
+    if (prevState !== 'chase' && this.aiState === 'chase') {
+      const chaseLine = this.audio.speakManjulika('chase', prox, true);
+      this.showVoiceSubtitle(chaseLine, 4.2);
+    } else if (this.isHiding && distToPlayer < 6.5 && Math.random() < 0.025) {
+      const hideLine = this.audio.speakManjulika('hiding_near', prox, false);
+      this.showVoiceSubtitle(hideLine, 4.4);
+    } else {
+      const crySub = this.audio.maybePlayCrying(prox, this.aiState === 'chase');
+      if (crySub && !this.voiceSubtitle) {
+        this.showVoiceSubtitle(crySub, 3.4);
+      }
+      if (prox > 0.16 && Math.random() < 0.008) {
+        const patrolLine = this.audio.speakManjulika('patrol', prox, false);
+        this.showVoiceSubtitle(patrolLine, 4.4);
+      }
+    }
+
+    // Steering target
+    const patrolSpeed = this.difficulty === 'nightmare' ? 2.65 : 2.15;
+    const chaseSpeed = this.difficulty === 'nightmare' ? 4.25 : 3.65;
+    let moveSpeed = patrolSpeed;
+    let targetPos = this.world.waypoints[this.targetWaypointId].pos;
+
+    if (this.aiState === 'chase') {
+      moveSpeed = chaseSpeed;
+      if (canSee) {
+        targetPos = _v2.set(this.playerPos.x, playerFeetY, this.playerPos.z);
+      } else {
+        const nextId = this.findNextWaypointTowards(this.investigatePos);
+        targetPos = this.world.waypoints[nextId].pos;
+      }
+    } else if (this.aiState === 'investigate') {
+      moveSpeed = patrolSpeed * 1.25;
+      const nextId = this.findNextWaypointTowards(this.investigatePos);
+      targetPos = this.world.waypoints[nextId].pos;
+      if (this.manjulikaPos.distanceTo(this.investigatePos) < 1.8) {
+        this.aiState = 'patrol';
+      }
+    } else {
+      // Patrol along connected unlocked waypoints across all 3 floors
+      const targetWp = this.world.waypoints[this.targetWaypointId];
+      if (this.manjulikaPos.distanceTo(targetWp.pos) < 0.8) {
+        this.currentWaypointId = this.targetWaypointId;
+        const currWp = this.world.waypoints[this.currentWaypointId];
+        const unlockedNeighbors = currWp.neighbors.filter(
+          (nid) => !this.isWaypointDoorLocked(this.world.waypoints[nid])
+        );
+        const pool = unlockedNeighbors.length > 0 ? unlockedNeighbors : currWp.neighbors;
+        this.targetWaypointId = pool[Math.floor(Math.random() * pool.length)];
+      }
+    }
+
+    // Move Manjulika horizontally toward targetPos and follow stairs/floor elevation
+    const dx = targetPos.x - this.manjulikaPos.x;
+    const dz = targetPos.z - this.manjulikaPos.z;
+    const horizStep = Math.hypot(dx, dz);
+    if (horizStep > 0.05) {
+      const step = Math.min(horizStep, moveSpeed * dt);
+      this.manjulikaPos.x += (dx / horizStep) * step;
+      this.manjulikaPos.z += (dz / horizStep) * step;
+      const desiredYaw = Math.atan2(dx, dz);
+      const diff = Math.atan2(Math.sin(desiredYaw - this.manjulikaYaw), Math.cos(desiredYaw - this.manjulikaYaw));
+      this.manjulikaYaw += diff * Math.min(1, 7 * dt);
+    }
+
+    const stairElevation = getWalkableElevation(
+      this.manjulikaPos.x,
+      this.manjulikaPos.z,
+      this.manjulikaPos.y
+    );
+    const desiredY =
+      Math.abs(stairElevation - this.manjulikaPos.y) > 0.05 ? stairElevation : targetPos.y;
+    this.manjulikaPos.y = THREE.MathUtils.damp(this.manjulikaPos.y, desiredY, 10, dt);
+
+    // Auto-open unlocked closed doors on Manjulika's current floor
+    for (const door of this.world.doors) {
+      if (!door.isOpen && !door.lockedBy && !door.sealed) {
+        const doorFloorY = door.floor * FLOOR_HEIGHT;
+        if (Math.abs(this.manjulikaPos.y - doorFloorY) < 1.8) {
+          const dPos = door.pivot.position;
+          if (Math.hypot(this.manjulikaPos.x - dPos.x, this.manjulikaPos.z - dPos.z) < 1.55) {
+            door.isOpen = true;
+            door.targetAngle = Math.PI / 2.1;
+            this.audio.playDoorCreak();
+          }
+        }
+      }
+    }
+
+    // Animate Manjulika rig (ghostly float, head twitch, outstretched claws)
+    const chaseIntensity = this.aiState === 'chase' ? 1 : 0.35;
+    this.manjulika.group.position.set(
+      this.manjulikaPos.x,
+      this.manjulikaPos.y + 0.04 + Math.sin(elapsed * 4.5) * 0.035,
+      this.manjulikaPos.z
+    );
+    this.manjulika.group.rotation.y = this.manjulikaYaw;
+    this.manjulika.head.rotation.z = Math.sin(elapsed * 7.2) * 0.16 * chaseIntensity + Math.sin(elapsed * 1.9) * 0.12;
+    this.manjulika.leftArm.rotation.x = -0.55 - Math.sin(elapsed * 6) * 0.18 * chaseIntensity;
+    this.manjulika.rightArm.rotation.x = -0.55 + Math.sin(elapsed * 6) * 0.18 * chaseIntensity;
+    this.manjulika.auraLight.intensity = this.aiState === 'chase' ? 2.4 : 1.1;
+
+    // Catch check (must be on same floor / elevation band)
+    if (horizDist < 1.15 && vertDist < 1.5 && !playerHiddenSafe && this.graceTimer <= 0) {
+      this.triggerJumpscare();
+    }
+  }
+
+  private triggerJumpscare(): void {
+    this.phase = 'jumpscare';
+    this.jumpscareTimer = 1.45;
+    this.keys = {};
+    this.mapOpen = false;
+    this.talkMenuOpen = false;
+    this.isHiding = false;
+    this.currentAlmirah = null;
+    this.sawPlayerHide = false;
+    this.audio.playJumpscare();
+
+    // Place Manjulika directly in front of camera
+    _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    this.manjulika.group.position.copy(this.camera.position).addScaledVector(_forward, 0.92);
+    this.manjulika.group.position.y = this.camera.position.y - 1.58;
+    this.manjulika.group.lookAt(this.camera.position.x, this.manjulika.group.position.y, this.camera.position.z);
+    this.manjulika.auraLight.intensity = 6.0;
+    this.emitHud(true);
+  }
+
+  private updateJumpscare(dt: number, elapsed: number): void {
+    this.jumpscareTimer -= dt;
+    this.camera.rotation.z = Math.sin(elapsed * 55) * 0.12;
+    this.manjulika.head.rotation.z = Math.sin(elapsed * 40) * 0.35;
+
+    if (this.jumpscareTimer <= 0) {
+      this.camera.rotation.z = 0;
+      this.prana -= 1;
+
+      if (this.prana <= 0) {
+        this.phase = 'gameover';
+        if (document.pointerLockElement === this.renderer.domElement) {
+          document.exitPointerLock();
+        }
+        this.emitHud(true);
+      } else {
+        // Respawn safely at Aangan with grace period & push Manjulika to distant room
+        this.phase = 'playing';
+        this.graceTimer = 4.0;
+        this.playerPos.set(0, PLAYER_EYE_Y, 4.4);
+        this.yaw = 0;
+        this.pitch = 0;
+        this.aiState = 'patrol';
+        this.currentWaypointId = 8;
+        this.targetWaypointId = 6;
+        this.manjulikaPos.copy(this.world.waypoints[8].pos);
+        this.showToast(`You barely escaped! ${this.prana} Prana remaining.`, 3.5);
+        this.emitHud(true);
+      }
+    }
+  }
+
+  private updateVictory(dt: number, elapsed: number): void {
+    this.victoryTimer += dt;
+    // Sacred golden fire erupts and Manjulika dissolves into ash
+    this.world.havanKund.fireLight.intensity = 10 + Math.sin(elapsed * 18) * 2.5;
+    this.world.havanKund.flames.forEach((f) => {
+      f.scale.set(2.2, 3.5 + Math.sin(elapsed * 15) * 0.6, 2.2);
+    });
+    this.manjulika.group.position.y += dt * 0.8;
+    this.manjulika.group.rotation.y += dt * 4.5;
+    this.manjulika.group.scale.multiplyScalar(Math.max(0.01, 1 - dt * 0.65));
+    if (this.victoryTimer > 1.8) {
+      this.manjulika.group.visible = false;
+    }
+  }
+
+  private updateWorldAnimations(dt: number, elapsed: number): void {
+    // Animate swinging doors
+    for (const door of this.world.doors) {
+      door.currentAngle = THREE.MathUtils.damp(door.currentAngle, door.targetAngle, 9, dt);
+      door.pivot.rotation.y = door.currentAngle;
+    }
+
+    // Animate Hiding Almirah doors
+    for (const alm of this.world.almirahs) {
+      const target = this.currentAlmirah === alm ? 0.14 : 0;
+      alm.openAmount = THREE.MathUtils.damp(alm.openAmount, target, 10, dt);
+      alm.leftDoorPivot.rotation.y = -alm.openAmount;
+      alm.rightDoorPivot.rotation.y = alm.openAmount;
+    }
+
+    // Animate collectibles gentle hover
+    for (const c of this.world.collectibles) {
+      if (!c.collected) {
+        c.group.position.y = c.baseY + Math.sin(elapsed * 2.4) * 0.04;
+        c.group.rotation.y = elapsed * 0.9;
+      }
+    }
+
+    // Flicker Oil Diyas & Havan Fire
+    for (const d of this.world.diyaFlames) {
+      const flicker = 0.88 + Math.sin(elapsed * 11 + d.phase) * 0.14 + Math.cos(elapsed * 19 + d.phase) * 0.08;
+      d.flame.scale.set(1, flicker, 1);
+      if (d.light) d.light.intensity = 1.65 * flicker;
+    }
+
+    if (this.phase !== 'victory') {
+      const relicBoost = 1 + this.placedRelics.length * 0.55;
+      const fireFlicker = 0.9 + Math.sin(elapsed * 13) * 0.15;
+      this.world.havanKund.fireLight.intensity = 2.8 * relicBoost * fireFlicker;
+      this.world.havanKund.flames.forEach((f, idx) => {
+        const s = (0.7 + this.placedRelics.length * 0.35) * (0.85 + Math.sin(elapsed * 12 + idx) * 0.2);
+        f.scale.set(0.9 + this.placedRelics.length * 0.18, s, 0.9 + this.placedRelics.length * 0.18);
+      });
+    }
+  }
+
+  private emitHud(force: boolean): void {
+    if (!force && this.disposed) return;
+    const floor = getFloorFromY(this.playerPos.y - PLAYER_EYE_Y);
+    const room = getRoomAt(this.playerPos.x, this.playerPos.z, floor);
+    this.onHudUpdate({
+      phase: this.phase,
+      prana: this.prana,
+      maxPrana: this.maxPrana,
+      stamina: this.stamina,
+      flashlightOn: this.flashlightOn,
+      isHiding: this.isHiding,
+      isPointerLocked: this.isPointerLocked,
+      currentFloor: floor,
+      currentRoomName: room.name,
+      currentRoomSubtitle: room.subtitle,
+      playerX: this.playerPos.x,
+      playerZ: this.playerPos.z,
+      playerYaw: this.yaw,
+      mapDoors: this.world.getMapDoors(),
+      mapOpen: this.mapOpen,
+      talkMenuOpen: this.talkMenuOpen,
+      inventory: [...this.inventory],
+      selectedSlot: this.selectedSlot,
+      placedRelics: [...this.placedRelics],
+      promptText: this.promptText,
+      toastText: this.toastText,
+      voiceSubtitle: this.voiceSubtitle,
+      activeNote: this.activeNote,
+      dangerLevel: this.dangerLevel,
+      manjulikaChasing: this.aiState === 'chase',
+      elapsedSeconds: this.elapsedSeconds,
+      timesHidden: this.timesHidden,
+      muted: this.audio.isMuted(),
+      difficulty: this.difficulty,
+    });
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.unbindEvents();
+    if (this.world) this.disposeObject3D(this.world.root);
+    if (this.manjulika) this.disposeObject3D(this.manjulika.group);
+    this.audio.dispose();
+    this.textures.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
