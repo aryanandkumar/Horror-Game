@@ -46,14 +46,17 @@ async function startServer() {
       lineId?: string;
       text?: string;
       style?: string;
+      language?: string;
     };
 
     const lineId = typeof body.lineId === 'string' ? body.lineId.trim() : '';
     const text = typeof body.text === 'string' ? body.text.trim() : '';
+    const language =
+      body.language === 'hi-IN' || body.language === 'en-IN' ? body.language : 'en-IN';
     const style =
       typeof body.style === 'string' && body.style.trim()
         ? body.style.trim()
-        : 'Haunting, sorrowful, chilling Indian ghostly woman whispering and sobbing softly in a dark stone haveli';
+        : 'Haunting, sorrowful, chilling Indian woman whispering and sobbing softly inside a dark echoing stone palace, natural emotional human breath';
 
     if (!lineId || !text) {
       res.status(400).json({ error: 'lineId and text are required' });
@@ -103,6 +106,7 @@ async function startServer() {
             generation_config: {
               speech_config: [
                 {
+                  language,
                   voice: 'Kore',
                 },
               ],

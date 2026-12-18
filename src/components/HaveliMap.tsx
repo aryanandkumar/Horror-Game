@@ -51,19 +51,19 @@ export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap }) => {
       title="Open full 3-floor Haveli Map [M]"
       className="pointer-events-auto group flex flex-col items-stretch rounded-lg border border-white/15 bg-[#0d0b0e]/92 p-2 text-left shadow-xl transition-colors hover:border-amber-500/45 cursor-pointer"
     >
-      <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
-        <span className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
-          <Compass className="h-3 w-3" />
-          {floorMeta.title}
+      <div className="mb-1 flex items-center justify-between gap-1.5 px-0.5 sm:mb-1.5 sm:gap-2">
+        <span className="flex items-center gap-1 text-[9px] font-semibold tracking-wider text-amber-300 uppercase sm:gap-1.5 sm:text-[10px]">
+          <Compass className="h-3 w-3 shrink-0" />
+          <span className="truncate">{floorMeta.title}</span>
         </span>
-        <span className="font-mono-tabular text-[10px] text-[#9E9387] group-hover:text-amber-200">
+        <span className="font-mono-tabular hidden text-[10px] text-[#9E9387] group-hover:text-amber-200 sm:inline">
           [M] Map
         </span>
       </div>
 
       <svg
         viewBox="0 0 370 370"
-        className="h-32 w-32 rounded border border-white/10 bg-[#08070a]"
+        className="h-24 w-24 rounded border border-white/10 bg-[#08070a] sm:h-32 sm:w-32"
         aria-label="Haveli Minimap"
       >
         {/* Rooms on active floor */}
@@ -170,14 +170,14 @@ export const FullHaveliMapModal: React.FC<FullHaveliMapModalProps> = ({ hud, onC
   const floors: FloorLevel[] = [1, 0, -1];
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4 sm:p-6">
-      <div className="flex w-full max-w-4xl flex-col rounded-xl border border-amber-500/30 bg-[#110e12] p-5 text-[#EAE2D6] shadow-2xl sm:p-6">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-3 sm:p-6">
+      <div className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-y-auto rounded-xl border border-amber-500/30 bg-[#110e12] p-4 text-[#EAE2D6] shadow-2xl sm:p-6">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3 sm:pb-4">
           <div className="flex items-center gap-3">
-            <MapIcon className="h-5 w-5 text-amber-400" />
+            <MapIcon className="h-5 w-5 shrink-0 text-amber-400" />
             <div>
-              <h2 className="font-display text-xl font-bold text-[#F5EFE6] sm:text-2xl">
+              <h2 className="font-display text-lg font-bold text-[#F5EFE6] sm:text-2xl">
                 Rajgarh Haveli Blueprint
               </h2>
               <p className="text-xs text-[#9E9387]">
@@ -186,9 +186,9 @@ export const FullHaveliMapModal: React.FC<FullHaveliMapModalProps> = ({ hud, onC
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Floor Switcher Tabs */}
-            <div className="flex items-center rounded-lg border border-white/12 bg-[#09080b] p-1">
+            <div className="flex flex-wrap items-center rounded-lg border border-white/12 bg-[#09080b] p-1">
               {floors.map((fl) => {
                 const active = selectedFloor === fl;
                 const isHere = hud.currentFloor === fl;
@@ -197,13 +197,13 @@ export const FullHaveliMapModal: React.FC<FullHaveliMapModalProps> = ({ hud, onC
                     key={fl}
                     type="button"
                     onClick={() => setSelectedFloor(fl)}
-                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap sm:gap-1.5 sm:px-3 sm:text-xs ${
                       active
                         ? 'bg-amber-600/25 text-amber-200 border border-amber-500/45'
                         : 'text-[#A3988C] hover:text-white'
                     }`}
                   >
-                    <Layers className="h-3.5 w-3.5" />
+                    <Layers className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                     <span>{FLOOR_LABELS[fl].title}</span>
                     {isHere && <span className="text-[10px] text-amber-400">(Here)</span>}
                   </button>
@@ -223,9 +223,9 @@ export const FullHaveliMapModal: React.FC<FullHaveliMapModalProps> = ({ hud, onC
         </div>
 
         {/* Main Blueprint SVG + Floor Guide */}
-        <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-[1fr_240px]">
-          <div className="flex items-center justify-center rounded-lg border border-white/10 bg-[#09080b] p-3">
-            <svg viewBox="0 0 370 370" className="h-[340px] w-[340px] sm:h-[400px] sm:w-[400px]">
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_240px] lg:gap-5">
+          <div className="flex items-center justify-center rounded-lg border border-white/10 bg-[#09080b] p-2 sm:p-3">
+            <svg viewBox="0 0 370 370" className="h-[250px] w-[250px] sm:h-[360px] sm:w-[360px] lg:h-[400px] lg:w-[400px]">
               {/* Subtle Architectural Grid */}
               <defs>
                 <pattern id="haveliGrid" width="30" height="30" patternUnits="userSpaceOnUse">

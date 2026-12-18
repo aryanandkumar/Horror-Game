@@ -5,6 +5,7 @@ export interface VoiceLineDef {
   text: string;
   subtitle: string;
   style: string;
+  language: 'hi-IN' | 'en-IN';
 }
 
 export type VoiceContext =
@@ -18,15 +19,17 @@ export type VoiceContext =
 const CRYING_CLIPS: VoiceLineDef[] = [
   {
     id: 'cry_soft_1',
-    text: 'Why... why did they lock me in the dark... so cold...',
+    text: 'Kyun... kyun band kar diya mujhe is andhere mein... bahut thand hai... koi toh suno...',
     subtitle: '[Manjulika weeps softly in the corridor...]',
-    style: 'Heartbroken, terrified Indian woman sobbing softly and gasping for breath in tears, echoing in an empty stone palace, fragile weeping voice',
+    style: 'Genuinely heartbroken Indian woman sobbing quietly with shaky tearful breathing, fragile grieving voice echoing in an ancient dark palace, deeply human and emotional, slow pacing',
+    language: 'hi-IN',
   },
   {
     id: 'cry_soft_2',
-    text: 'Mere ghungroo... koi toh suno... mujhe yahan se nikaalo...',
+    text: 'Mere ghungroo... mere pairon ki zanjeer... mujhe azaad kar do... please...',
     subtitle: '[A trembling, tearful sob echoes through the haveli...]',
-    style: 'Sorrowful crying Indian woman weeping in Hindi with broken trembling breath and muffled sobs, tragic and eerie',
+    style: 'Sorrowful crying young Indian woman weeping softly in Hindi, choked up voice breaking with tears and quiet gasps, haunting and tragic',
+    language: 'hi-IN',
   },
 ];
 
@@ -34,73 +37,83 @@ const VOICE_LINES: Record<VoiceContext, VoiceLineDef[]> = {
   patrol: [
     {
       id: 'patrol_1',
-      text: 'Kahan chhupe ho... main tumhe dhoondh lungi...',
-      subtitle: '“Kahan chhupe ho... main tumhe dhoondh lungi...”',
-      style: 'Chilling, soft-spoken haunting Indian woman whispering slowly in a dark echoing corridor',
+      text: 'Kahan chhupe ho... meri payal ki aawaaz aa rahi hai na... main tumhe dhoondh lungi...',
+      subtitle: '“Kahan chhupe ho... meri payal ki aawaaz aa rahi hai na...”',
+      style: 'Chilling intimate Indian woman whispering slowly in a quiet echoing corridor, calm yet deeply unsettling natural human tone',
+      language: 'hi-IN',
     },
     {
       id: 'patrol_2',
-      text: 'Koi nahi jaata yahan se... sun rahe ho meri payal?',
-      subtitle: '“Koi nahi jaata yahan se... sun rahe ho meri payal?”',
-      style: 'Eerie, mournful Indian ghostly woman speaking softly with sorrow and menace',
+      text: 'Koi nahi jaata yahan se... sab mujhe yahin chhod gaye...',
+      subtitle: '“Koi nahi jaata yahan se... sab mujhe yahin chhod gaye...”',
+      style: 'Eerie, mournful Indian woman speaking with quiet grief and dark menace, breathy and soft',
+      language: 'hi-IN',
     },
     {
       id: 'patrol_3',
-      text: 'Come out... let me look at you once...',
-      subtitle: '“Come out... let me look at you once...”',
-      style: 'Creepy breathy Indian female whisper, slow and unsettling',
+      text: 'Come out... do not be afraid of the dark... let me see your face once...',
+      subtitle: '“Come out... let me see your face once...”',
+      style: 'Soft, breathy, unsettling Indian female whisper close to the ear, slow measured cadence',
+      language: 'en-IN',
     },
   ],
   chase: [
     {
       id: 'chase_1',
-      text: 'Mil gaye tum! Ab kahin nahi bhaag sakte!',
+      text: 'Mil gaye tum! Ab kahin nahi bhaag sakte! Meri haveli mein koi nahi bachta!',
       subtitle: '“Mil gaye tum! Ab kahin nahi bhaag sakte!”',
-      style: 'Fierce, furious, breathless screaming ghostly Indian woman chasing prey',
+      style: 'Fierce, breathless, furious Indian woman screaming in terror and rage while chasing someone down a dark stone hall',
+      language: 'hi-IN',
     },
     {
       id: 'chase_2',
       text: 'Found you! Stay here in the dark with me forever!',
       subtitle: '“Found you! Stay here in the dark with me forever!”',
-      style: 'Unsettling manic laughing and intense angry Indian female spirit voice',
+      style: 'Intense, frantic, heartbroken yet terrifying Indian female voice echoing loudly',
+      language: 'en-IN',
     },
   ],
   hiding_near: [
     {
       id: 'hide_1',
-      text: 'Lakdi ke peeche saans rokne se kuch nahi hoga... main sun sakti hoon...',
-      subtitle: '“Lakdi ke peeche saans rokne se kuch nahi hoga... main sun sakti hoon...”',
-      style: 'Intimate menacing whisper right outside a wooden closet door, slow and chilling',
+      text: 'Lakdi ke peeche saans rokne se kuch nahi hoga... mujhe tumhari dhadkan sunai de rahi hai...',
+      subtitle: '“Lakdi ke peeche saans rokne se kuch nahi hoga...”',
+      style: 'Razor-close menacing whisper just outside a wooden wardrobe door, slow chilling breaths',
+      language: 'hi-IN',
     },
     {
       id: 'hide_2',
-      text: 'I can hear your heartbeat inside that almirah...',
+      text: 'I can hear your heartbeat inside that almirah... open the door...',
       subtitle: '“I can hear your heartbeat inside that almirah...”',
-      style: 'Creepy close-up female whisper with subtle dark amusement',
+      style: 'Very quiet, close-up eerie Indian woman whisper with sadistic softness',
+      language: 'en-IN',
     },
   ],
   relic_taken: [
     {
       id: 'relic_1',
-      text: 'Mat chhuo mera shringaar! Wapas rakh do!',
+      text: 'Mat chhuo mera shringaar! Wapas rakh do use... abhi!',
       subtitle: '“Mat chhuo mera shringaar! Wapas rakh do!”',
-      style: 'Enraged, heartbroken screaming ghostly Indian woman',
+      style: 'Enraged, devastated Indian woman shouting in anguish and fury',
+      language: 'hi-IN',
     },
   ],
   door_unlocked: [
     {
       id: 'unlock_1',
-      text: 'Kisne khola mera kamra... ab tum bahar nahi jaoge...',
+      text: 'Kisne khola mera kamra... ab tum kabhi bahar nahi jaa paoge...',
       subtitle: '“Kisne khola mera kamra... ab tum bahar nahi jaoge...”',
-      style: 'Cold, ominous Indian female voice reacting in shock and anger',
+      style: 'Cold, trembling, ominous Indian female voice reacting with quiet shock and dark anger',
+      language: 'hi-IN',
     },
   ],
   exorcism: [
     {
       id: 'exorcism_1',
-      text: 'Nahi! Yeh havan ki aag mujhe jala rahi hai! Chhod do mujhe!',
+      text: 'Nahi! Yeh havan ki aag mujhe jala rahi hai! Chhod do mujhe... mukti de do!',
       subtitle: '“Nahi! Yeh havan ki aag mujhe jala rahi hai! Chhod do mujhe!”',
-      style: 'Agonized, desperate wailing female spirit fading away in fire',
+      style: 'Agonized, desperate wailing Indian woman voice dissolving into tears and fading echoes',
+      language: 'hi-IN',
     },
   ],
 };
@@ -108,27 +121,31 @@ const VOICE_LINES: Record<VoiceContext, VoiceLineDef[]> = {
 const PLAYER_REPLY_LINES: Record<PlayerPromptTopic, VoiceLineDef> = {
   where: {
     id: 'reply_where',
-    text: 'Main upar aur neeche har jagah hoon... aur ab tumhare peeche...',
+    text: 'Main upar aur neeche har jagah hoon... aur ab bilkul tumhare peeche...',
     subtitle: '“Main upar aur neeche har jagah hoon... aur ab tumhare peeche...”',
-    style: 'Creepy, intimate Indian ghostly woman whispering softly from behind',
+    style: 'Creepy, hushed Indian woman whispering directly behind the listener, natural breath',
+    language: 'hi-IN',
   },
   story: {
     id: 'reply_story',
-    text: 'Unhone mujhe shayan kaksha mein qaid kar diya tha... meri payal aaj bhi roti hai...',
+    text: 'Unhone mujhe shayan kaksha mein qaid kar diya tha... mera pyar cheen liya... meri payal aaj bhi roti hai...',
     subtitle: '“Unhone mujhe shayan kaksha mein qaid kar diya tha... meri payal aaj bhi roti hai...”',
-    style: 'Deeply sorrowful, weeping Indian woman trembling with grief and rage',
+    style: 'Deeply sorrowful, weeping Indian woman trembling with grief and bitter betrayal',
+    language: 'hi-IN',
   },
   leave: {
     id: 'reply_leave',
-    text: 'Mukhya Dwar tantra se band hai... yahan se koi zinda nahi gaya...',
+    text: 'Mukhya Dwar tantra se band hai... yahan se aaj tak koi zinda nahi gaya...',
     subtitle: '“Mukhya Dwar tantra se band hai... yahan se koi zinda nahi gaya...”',
-    style: 'Dark mocking chuckle turning into a cold warning whisper',
+    style: 'Dark quiet irony turning into a cold terrifying whisper',
+    language: 'hi-IN',
   },
   forgive: {
     id: 'reply_forgive',
     text: 'Agar mukti chahiye toh Havan Kund mein chaaron pavitra cheezein jalao... par main tumhe rokungi!',
     subtitle: '“Agar mukti chahiye toh Havan Kund mein chaaron pavitra cheezein jalao... par main tumhe rokungi!”',
-    style: 'Tragic yet fierce spectral Indian woman torn between pain and fury',
+    style: 'Tragic, conflicted Indian woman voice shifting from tearful pleading to fierce anger',
+    language: 'hi-IN',
   },
 };
 
@@ -136,6 +153,10 @@ export class HorrorAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private reverbNode: ConvolverNode | null = null;
+  private echoDelay: DelayNode | null = null;
+  private echoFeedback: GainNode | null = null;
+  private voicePanner: StereoPannerNode | null = null;
+  private voiceDistanceFilter: BiquadFilterNode | null = null;
   private droneOsc1: OscillatorNode | null = null;
   private droneOsc2: OscillatorNode | null = null;
   private droneGain: GainNode | null = null;
@@ -146,6 +167,7 @@ export class HorrorAudioEngine {
   private muted = false;
   private started = false;
   private ttsCooldownUntil = 0;
+  private speakingUntilMs = 0;
 
   private lastStepTime = 0;
   private lastGhungrooTime = 0;
@@ -168,21 +190,71 @@ export class HorrorAudioEngine {
 
     this.ctx = new AudioCtx();
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.78;
+    this.masterGain.gain.value = this.muted ? 0 : 0.82;
     this.masterGain.connect(this.ctx.destination);
 
-    // Build 1.8s procedural stone-haveli echo/reverb impulse response
-    this.reverbNode = this.createStoneReverb(1.85);
+    // 2.2s rich dark stone-haveli reverb impulse response
+    this.reverbNode = this.createStoneReverb(2.2);
     const reverbGain = this.ctx.createGain();
-    reverbGain.gain.value = 0.48;
+    reverbGain.gain.value = 0.52;
     this.reverbNode.connect(reverbGain);
     reverbGain.connect(this.masterGain);
+
+    // Subtle corridor slapback echo for distant voice trails
+    this.echoDelay = this.ctx.createDelay(0.6);
+    this.echoDelay.delayTime.value = 0.275;
+    this.echoFeedback = this.ctx.createGain();
+    this.echoFeedback.gain.value = 0.26;
+    const echoLP = this.ctx.createBiquadFilter();
+    echoLP.type = 'lowpass';
+    echoLP.frequency.value = 2100;
+    const echoOut = this.ctx.createGain();
+    echoOut.gain.value = 0.28;
+    this.echoDelay.connect(echoLP);
+    echoLP.connect(this.echoFeedback);
+    this.echoFeedback.connect(this.echoDelay);
+    echoLP.connect(echoOut);
+    echoOut.connect(this.masterGain);
+
+    // Spatial distance filter + stereo panner for Manjulika's voice & ghungroo
+    this.voiceDistanceFilter = this.ctx.createBiquadFilter();
+    this.voiceDistanceFilter.type = 'lowpass';
+    this.voiceDistanceFilter.frequency.value = 6500;
+    this.voicePanner = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
+    if (this.voicePanner) {
+      this.voiceDistanceFilter.connect(this.voicePanner);
+      this.voicePanner.connect(this.masterGain);
+      this.voicePanner.connect(this.reverbNode);
+      this.voicePanner.connect(this.echoDelay);
+    } else {
+      this.voiceDistanceFilter.connect(this.masterGain);
+      this.voiceDistanceFilter.connect(this.reverbNode);
+      this.voiceDistanceFilter.connect(this.echoDelay);
+    }
 
     this.startAmbientDrone();
     this.started = true;
 
     // Warm up just 1 priority crying clip at startup to respect TTS rate limits
     void this.preloadLine(CRYING_CLIPS[0]);
+  }
+
+  public isSpeaking(): boolean {
+    return performance.now() < this.speakingUntilMs;
+  }
+
+  public setSpatialListener(pan: number, proximity: number): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.voicePanner) {
+      const clampedPan = Math.max(-0.92, Math.min(0.92, pan));
+      this.voicePanner.pan.setTargetAtTime(clampedPan, now, 0.08);
+    }
+    if (this.voiceDistanceFilter) {
+      // Muffle her voice naturally through stone walls when far away; crisp & terrifying up close
+      const cutoff = 1150 + Math.pow(Math.max(0, Math.min(1, proximity)), 1.3) * 8500;
+      this.voiceDistanceFilter.frequency.setTargetAtTime(cutoff, now, 0.1);
+    }
   }
 
   private createStoneReverb(durationSec: number): ConvolverNode {
@@ -192,8 +264,11 @@ export class HorrorAudioEngine {
     for (let ch = 0; ch < 2; ch++) {
       const data = impulse.getChannelData(ch);
       for (let i = 0; i < length; i++) {
-        const decay = Math.pow(1 - i / length, 2.6);
-        data[i] = (Math.random() * 2 - 1) * decay;
+        const t = i / length;
+        const decay = Math.pow(1 - t, 2.35);
+        // Subtle early reflections give real stone room character
+        const earlyBoost = i < ctx.sampleRate * 0.045 ? 1.35 : 1.0;
+        data[i] = (Math.random() * 2 - 1) * decay * earlyBoost;
       }
     }
     const convolver = ctx.createConvolver();
@@ -220,6 +295,7 @@ export class HorrorAudioEngine {
             lineId: line.id,
             text: line.text,
             style: line.style,
+            language: line.language,
           }),
         });
         if (res.status === 429) {
@@ -251,21 +327,58 @@ export class HorrorAudioEngine {
     return promise;
   }
 
-  private playDecodedVoiceBuffer(buffer: AudioBuffer, proximity: number): void {
+  private playDecodedVoiceBuffer(
+    buffer: AudioBuffer,
+    proximity: number,
+    layeredGhost = false
+  ): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
+    const now = this.ctx.currentTime;
+
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 95;
+
+    const presence = this.ctx.createBiquadFilter();
+    presence.type = 'peaking';
+    presence.frequency.value = 2400;
+    presence.Q.value = 1.4;
+    presence.gain.value = 3.2;
 
     const dryGain = this.ctx.createGain();
-    const vol = Math.min(1.0, Math.max(0.24, 0.28 + proximity * 0.72));
+    const vol = Math.min(1.0, Math.max(0.28, 0.34 + proximity * 0.66));
     dryGain.gain.value = vol;
 
-    src.connect(dryGain);
-    dryGain.connect(this.masterGain);
-    if (this.reverbNode) {
-      dryGain.connect(this.reverbNode);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(hp);
+    hp.connect(presence);
+    presence.connect(dryGain);
+
+    if (this.voiceDistanceFilter) {
+      dryGain.connect(this.voiceDistanceFilter);
+    } else {
+      dryGain.connect(this.masterGain);
     }
-    src.start();
+    src.start(now);
+
+    // Subtle spectral double-layer during chases/exorcism/close whispers
+    if (layeredGhost) {
+      const ghostSrc = this.ctx.createBufferSource();
+      ghostSrc.buffer = buffer;
+      ghostSrc.playbackRate.value = 0.94;
+      const ghostGain = this.ctx.createGain();
+      ghostGain.gain.value = vol * 0.22;
+      ghostSrc.connect(hp);
+      hp.connect(ghostGain);
+      if (this.reverbNode) ghostGain.connect(this.reverbNode);
+      ghostSrc.start(now + 0.055);
+    }
+
+    this.speakingUntilMs = Math.max(
+      this.speakingUntilMs,
+      performance.now() + buffer.duration * 1000
+    );
   }
 
   public setMuted(muted: boolean): void {
@@ -410,27 +523,39 @@ export class HorrorAudioEngine {
   private playFallbackBreathSob(proximity: number): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
-    const vol = Math.min(0.2, 0.05 + proximity * 0.15);
-    const bufferSize = Math.floor(this.ctx.sampleRate * 0.55);
-    const noiseBuf = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = noiseBuf.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      const env = Math.sin((i / bufferSize) * Math.PI);
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = noiseBuf;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 620;
-    filter.Q.value = 4.5;
-    const gain = this.ctx.createGain();
-    gain.gain.value = vol;
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-    if (this.reverbNode) gain.connect(this.reverbNode);
-    noise.start(now);
+    const vol = Math.min(0.22, 0.06 + proximity * 0.16);
+    // Two organic trembling formant-filtered weeping sighs (more realistic than single noise burst)
+    [0, 0.62].forEach((offset, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + offset;
+      const dur = idx === 0 ? 0.52 : 0.78;
+      const bufferSize = Math.floor(this.ctx.sampleRate * dur);
+      const noiseBuf = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        const u = i / bufferSize;
+        const env = Math.sin(u * Math.PI) * (0.65 + 0.35 * Math.sin(u * Math.PI * 7));
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = noiseBuf;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(idx === 0 ? 780 : 620, t);
+      filter.frequency.exponentialRampToValueAtTime(idx === 0 ? 520 : 390, t + dur);
+      filter.Q.value = 5.5;
+      const gain = this.ctx.createGain();
+      gain.gain.value = vol;
+      noise.connect(filter);
+      filter.connect(gain);
+      if (this.voiceDistanceFilter) {
+        gain.connect(this.voiceDistanceFilter);
+      } else {
+        gain.connect(this.masterGain);
+      }
+      noise.start(t);
+    });
+    this.speakingUntilMs = Math.max(this.speakingUntilMs, performance.now() + 1400);
   }
 
   public speakManjulika(
@@ -445,10 +570,11 @@ export class HorrorAudioEngine {
     const pool = VOICE_LINES[context];
     const line = pool[Math.floor(Math.random() * pool.length)];
     this.lastSpeechTime = nowMs;
+    const layered = context === 'chase' || context === 'hiding_near' || context === 'exorcism';
 
     void this.preloadLine(line).then((buf) => {
       if (buf) {
-        this.playDecodedVoiceBuffer(buf, proximity);
+        this.playDecodedVoiceBuffer(buf, proximity, layered);
       } else {
         this.playFallbackBreathSob(proximity);
       }
@@ -462,7 +588,7 @@ export class HorrorAudioEngine {
     this.lastSpeechTime = performance.now();
     void this.preloadLine(line).then((buf) => {
       if (buf) {
-        this.playDecodedVoiceBuffer(buf, Math.max(0.55, proximity));
+        this.playDecodedVoiceBuffer(buf, Math.max(0.55, proximity), true);
       } else {
         this.playFallbackBreathSob(Math.max(0.55, proximity));
       }

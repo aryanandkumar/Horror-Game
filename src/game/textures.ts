@@ -13,6 +13,10 @@ export interface ProceduralTextureSet {
   sandstoneBump: THREE.CanvasTexture;
   parchmentMap: THREE.CanvasTexture;
   portraitMap: THREE.CanvasTexture;
+  manjulikaFaceMap: THREE.CanvasTexture;
+  manjulikaFaceBump: THREE.CanvasTexture;
+  manjulikaFaceRoughness: THREE.CanvasTexture;
+  manjulikaEyeMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -376,6 +380,375 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const portraitMap = configureTexture(portC, true, 1, 1, maxAniso);
   allTextures.push(portraitMap);
 
+  // 8. High-Resolution Realistic Manjulika Face PBR Maps (1024x1024 front-centered UV)
+  // On our sculpted head geometry, u=0.5 is dead-center front (+Z), v=0.5 is mid-face (nose/cheeks).
+  const [faceC, fc] = makeCanvas(1024, 1024);
+  // Base pale warm-ashen Indian skin tone with subtle subsurface warmth
+  const baseSkin = fc.createRadialGradient(512, 490, 90, 512, 512, 560);
+  baseSkin.addColorStop(0, '#c8b2a2');
+  baseSkin.addColorStop(0.55, '#ad9687');
+  baseSkin.addColorStop(0.85, '#7e6a5e');
+  baseSkin.addColorStop(1, '#584942');
+  fc.fillStyle = baseSkin;
+  fc.fillRect(0, 0, 1024, 1024);
+
+  // Fine organic skin pores, mottling & faint corpse-like pallor variation
+  for (let i = 0; i < 6500; i++) {
+    const px = Math.random() * 1024;
+    const py = Math.random() * 1024;
+    const r = 1 + Math.random() * 5;
+    const pick = Math.random();
+    if (pick < 0.35) {
+      fc.fillStyle = 'rgba(130, 102, 88, 0.08)';
+    } else if (pick < 0.68) {
+      fc.fillStyle = 'rgba(218, 200, 186, 0.07)';
+    } else {
+      fc.fillStyle = 'rgba(72, 56, 62, 0.06)';
+    }
+    fc.beginPath();
+    fc.arc(px, py, r, 0, Math.PI * 2);
+    fc.fill();
+  }
+
+  // Subtle forehead hairline shading & temples
+  const hairlineGrad = fc.createLinearGradient(0, 110, 0, 290);
+  hairlineGrad.addColorStop(0, 'rgba(10, 7, 9, 0.96)');
+  hairlineGrad.addColorStop(0.55, 'rgba(24, 16, 18, 0.55)');
+  hairlineGrad.addColorStop(1, 'rgba(24, 16, 18, 0)');
+  fc.fillStyle = hairlineGrad;
+  fc.fillRect(0, 0, 1024, 295);
+
+  // Delicate dark veins faintly visible under pale skin at temples & cheeks
+  fc.strokeStyle = 'rgba(58, 66, 82, 0.22)';
+  fc.lineWidth = 2.2;
+  [
+    [[300, 320], [335, 380], [350, 445], [332, 510]],
+    [[724, 320], [689, 380], [674, 445], [692, 510]],
+    [[390, 560], [365, 625], [385, 690]],
+    [[634, 560], [659, 625], [639, 690]],
+  ].forEach((pts) => {
+    fc.beginPath();
+    fc.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) {
+      fc.lineTo(pts[i][0], pts[i][1]);
+    }
+    fc.stroke();
+  });
+
+  // Hollowed cheekbones contour & under-cheek shadows
+  [
+    { x: 325, y: 615 },
+    { x: 699, y: 615 },
+  ].forEach((c) => {
+    const cheekShadow = fc.createRadialGradient(c.x, c.y, 18, c.x, c.y, 115);
+    cheekShadow.addColorStop(0, 'rgba(52, 34, 32, 0.42)');
+    cheekShadow.addColorStop(1, 'rgba(52, 34, 32, 0)');
+    fc.fillStyle = cheekShadow;
+    fc.beginPath();
+    fc.arc(c.x, c.y, 115, 0, Math.PI * 2);
+    fc.fill();
+  });
+
+  // Warm rose-grey cheek highlight just above hollow
+  [
+    { x: 365, y: 540 },
+    { x: 659, y: 540 },
+  ].forEach((c) => {
+    const blush = fc.createRadialGradient(c.x, c.y, 12, c.x, c.y, 70);
+    blush.addColorStop(0, 'rgba(136, 72, 68, 0.16)');
+    blush.addColorStop(1, 'rgba(136, 72, 68, 0)');
+    fc.fillStyle = blush;
+    fc.beginPath();
+    fc.arc(c.x, c.y, 70, 0, Math.PI * 2);
+    fc.fill();
+  });
+
+  // Nose bridge highlight & subtle nostril shading
+  const noseHi = fc.createLinearGradient(512, 420, 512, 600);
+  noseHi.addColorStop(0, 'rgba(225, 206, 192, 0.28)');
+  noseHi.addColorStop(0.75, 'rgba(235, 215, 200, 0.35)');
+  noseHi.addColorStop(1, 'rgba(90, 62, 54, 0.2)');
+  fc.fillStyle = noseHi;
+  fc.beginPath();
+  fc.ellipse(512, 515, 22, 85, 0, 0, Math.PI * 2);
+  fc.fill();
+
+  [-22, 22].forEach((nx) => {
+    const sideShade = fc.createRadialGradient(512 + nx * 1.4, 520, 8, 512 + nx * 1.4, 520, 36);
+    sideShade.addColorStop(0, 'rgba(54, 38, 34, 0.38)');
+    sideShade.addColorStop(1, 'rgba(54, 38, 34, 0)');
+    fc.fillStyle = sideShade;
+    fc.beginPath();
+    fc.arc(512 + nx * 1.4, 520, 36, 0, Math.PI * 2);
+    fc.fill();
+  });
+
+  // Nostrils
+  [-24, 24].forEach((nx) => {
+    fc.fillStyle = 'rgba(22, 10, 12, 0.85)';
+    fc.beginPath();
+    fc.ellipse(512 + nx, 594, 13, 8, nx < 0 ? -0.25 : 0.25, 0, Math.PI * 2);
+    fc.fill();
+  });
+
+  // Sunken dark orbital eye circles & smeared kajal (kohl)
+  const eyeCenters = [
+    { x: 404, y: 444, dir: -1 },
+    { x: 620, y: 444, dir: 1 },
+  ];
+  eyeCenters.forEach((e) => {
+    // Deep tired bruise/socket shading
+    const sock = fc.createRadialGradient(e.x, e.y + 8, 22, e.x, e.y + 10, 88);
+    sock.addColorStop(0, 'rgba(20, 10, 14, 0.92)');
+    sock.addColorStop(0.55, 'rgba(42, 22, 28, 0.58)');
+    sock.addColorStop(1, 'rgba(42, 22, 28, 0)');
+    fc.fillStyle = sock;
+    fc.beginPath();
+    fc.ellipse(e.x, e.y + 10, 92, 68, 0, 0, Math.PI * 2);
+    fc.fill();
+
+    // Thick smudged kajal liner around almond opening
+    fc.strokeStyle = 'rgba(8, 5, 8, 0.95)';
+    fc.lineWidth = 10;
+    fc.beginPath();
+    fc.moveTo(e.x - 54, e.y + 2);
+    fc.quadraticCurveTo(e.x, e.y - 30, e.x + 54, e.y + 2);
+    fc.quadraticCurveTo(e.x, e.y + 28, e.x - 54, e.y + 2);
+    fc.stroke();
+
+    // Dramatic dark tear + smudged kohl streaks running down cheeks
+    for (let t = 0; t < 4; t++) {
+      const tx = e.x + (t - 1.5) * 14 + e.dir * 4;
+      const tLen = 135 + Math.random() * 145;
+      const tearG = fc.createLinearGradient(tx, e.y + 18, tx, e.y + 18 + tLen);
+      tearG.addColorStop(0, 'rgba(18, 6, 10, 0.9)');
+      tearG.addColorStop(0.32, 'rgba(54, 10, 14, 0.65)');
+      tearG.addColorStop(0.75, 'rgba(72, 12, 16, 0.35)');
+      tearG.addColorStop(1, 'rgba(72, 12, 16, 0)');
+      fc.strokeStyle = tearG;
+      fc.lineWidth = 3 + (t === 1 || t === 2 ? 4 : 1.5);
+      fc.beginPath();
+      fc.moveTo(tx, e.y + 18);
+      fc.bezierCurveTo(
+        tx + (Math.random() - 0.5) * 14,
+        e.y + 18 + tLen * 0.35,
+        tx + (Math.random() - 0.5) * 16,
+        e.y + 18 + tLen * 0.72,
+        tx + (Math.random() - 0.5) * 10,
+        e.y + 18 + tLen
+      );
+      fc.stroke();
+    }
+  });
+
+  // Expressive sculpted Indian eyebrows (individual hair strokes, slightly furrowed in anguish)
+  [
+    { x1: 332, y1: 386, cx: 400, cy: 348, x2: 468, y2: 378 },
+    { x1: 692, y1: 386, cx: 624, cy: 348, x2: 556, y2: 378 },
+  ].forEach((b) => {
+    fc.strokeStyle = '#120c0d';
+    for (let s = 0; s < 55; s++) {
+      const t = s / 54;
+      const it = 1 - t;
+      const bx = it * it * b.x1 + 2 * it * t * b.cx + t * t * b.x2;
+      const by = it * it * b.y1 + 2 * it * t * b.cy + t * t * b.y2;
+      fc.lineWidth = 1.6 + (1 - Math.abs(t - 0.5) * 2) * 2.2;
+      fc.beginPath();
+      fc.moveTo(bx, by + (Math.random() - 0.5) * 6);
+      fc.lineTo(bx + (b.x2 > b.x1 ? 6 : -6), by - 5 + (Math.random() - 0.5) * 5);
+      fc.stroke();
+    }
+  });
+
+  // Bridal Red Sindoor smeared across hairline & round crimson Bindi
+  const sindoorGrad = fc.createLinearGradient(512, 140, 512, 285);
+  sindoorGrad.addColorStop(0, '#991b1b');
+  sindoorGrad.addColorStop(0.7, '#dc2626');
+  sindoorGrad.addColorStop(1, 'rgba(153, 27, 27, 0.25)');
+  fc.fillStyle = sindoorGrad;
+  fc.beginPath();
+  fc.moveTo(494, 145);
+  fc.lineTo(530, 145);
+  fc.lineTo(524, 282);
+  fc.lineTo(500, 282);
+  fc.closePath();
+  fc.fill();
+
+  // Smeared crimson bindi with subtle halo
+  const bindiGlow = fc.createRadialGradient(512, 344, 6, 512, 344, 34);
+  bindiGlow.addColorStop(0, '#b91c1c');
+  bindiGlow.addColorStop(0.55, 'rgba(153, 27, 27, 0.85)');
+  bindiGlow.addColorStop(1, 'rgba(153, 27, 27, 0)');
+  fc.fillStyle = bindiGlow;
+  fc.beginPath();
+  fc.arc(512, 344, 34, 0, Math.PI * 2);
+  fc.fill();
+
+  // Philtrum dip & realistic cracked dark-crimson lips
+  fc.fillStyle = 'rgba(42, 24, 24, 0.32)';
+  fc.beginPath();
+  fc.ellipse(512, 626, 12, 22, 0, 0, Math.PI * 2);
+  fc.fill();
+
+  // Upper lip cupid's bow
+  fc.fillStyle = '#4e1319';
+  fc.beginPath();
+  fc.moveTo(436, 682);
+  fc.quadraticCurveTo(476, 646, 512, 662);
+  fc.quadraticCurveTo(548, 646, 588, 682);
+  fc.quadraticCurveTo(512, 692, 436, 682);
+  fc.closePath();
+  fc.fill();
+
+  // Lower fuller lip
+  fc.fillStyle = '#60181f';
+  fc.beginPath();
+  fc.moveTo(442, 686);
+  fc.quadraticCurveTo(512, 728, 582, 686);
+  fc.quadraticCurveTo(512, 696, 442, 686);
+  fc.closePath();
+  fc.fill();
+
+  // Subtle vertical lip creases & dried blood corner smear
+  fc.strokeStyle = 'rgba(20, 4, 8, 0.65)';
+  fc.lineWidth = 2;
+  for (let lx = 460; lx <= 564; lx += 9) {
+    fc.beginPath();
+    fc.moveTo(lx, 672);
+    fc.lineTo(lx + (Math.random() - 0.5) * 4, 700);
+    fc.stroke();
+  }
+  const mouthSmear = fc.createRadialGradient(585, 690, 4, 592, 712, 38);
+  mouthSmear.addColorStop(0, 'rgba(65, 8, 12, 0.65)');
+  mouthSmear.addColorStop(1, 'rgba(65, 8, 12, 0)');
+  fc.fillStyle = mouthSmear;
+  fc.beginPath();
+  fc.arc(592, 712, 38, 0, Math.PI * 2);
+  fc.fill();
+
+  const manjulikaFaceMap = configureTexture(faceC, true, 1, 1, maxAniso);
+  manjulikaFaceMap.wrapS = THREE.ClampToEdgeWrapping;
+  manjulikaFaceMap.wrapT = THREE.ClampToEdgeWrapping;
+  allTextures.push(manjulikaFaceMap);
+
+  // Face micro-bump map (pores, eyebrows, lips, tear tracks)
+  const [faceBC, fbc] = makeCanvas(512, 512);
+  fbc.fillStyle = '#808080';
+  fbc.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 6000; i++) {
+    const v = 108 + Math.floor(Math.random() * 44);
+    fbc.fillStyle = `rgb(${v},${v},${v})`;
+    fbc.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  }
+  // Raised tear streaks & eyebrow ridge texture
+  fbc.strokeStyle = '#c8c8c8';
+  fbc.lineWidth = 3;
+  [202, 310].forEach((tx) => {
+    fbc.beginPath();
+    fbc.moveTo(tx, 232);
+    fbc.lineTo(tx + 4, 330);
+    fbc.stroke();
+  });
+  const manjulikaFaceBump = configureTexture(faceBC, false, 1, 1, maxAniso);
+  manjulikaFaceBump.wrapS = THREE.ClampToEdgeWrapping;
+  manjulikaFaceBump.wrapT = THREE.ClampToEdgeWrapping;
+  allTextures.push(manjulikaFaceBump);
+
+  // Face roughness map (glossy wet tear streaks + slightly dewy lips, matte skin)
+  const [faceRC, frc] = makeCanvas(512, 512);
+  frc.fillStyle = '#a8a8a8';
+  frc.fillRect(0, 0, 512, 512);
+  // Glossy wet tears
+  frc.strokeStyle = '#242424';
+  frc.lineWidth = 10;
+  [202, 310].forEach((tx) => {
+    frc.beginPath();
+    frc.moveTo(tx, 228);
+    frc.lineTo(tx, 345);
+    frc.stroke();
+  });
+  // Slightly glossy lips
+  frc.fillStyle = '#484848';
+  frc.beginPath();
+  frc.ellipse(256, 342, 42, 16, 0, 0, Math.PI * 2);
+  frc.fill();
+  const manjulikaFaceRoughness = configureTexture(faceRC, false, 1, 1, maxAniso);
+  manjulikaFaceRoughness.wrapS = THREE.ClampToEdgeWrapping;
+  manjulikaFaceRoughness.wrapT = THREE.ClampToEdgeWrapping;
+  allTextures.push(manjulikaFaceRoughness);
+
+  // 9. Realistic Human Iris + Bloodshot Sclera Eye Texture (512x512, front-centered)
+  const [eyeC, ec] = makeCanvas(512, 512);
+  // Aged bloodshot ivory sclera
+  const scleraG = ec.createRadialGradient(256, 256, 40, 256, 256, 256);
+  scleraG.addColorStop(0, '#e5dcd2');
+  scleraG.addColorStop(0.65, '#cbb9ad');
+  scleraG.addColorStop(1, '#7a3333');
+  ec.fillStyle = scleraG;
+  ec.fillRect(0, 0, 512, 512);
+  // Fine bloodshot capillaries radiating from outer sclera
+  for (let v = 0; v < 26; v++) {
+    const a = (v / 26) * Math.PI * 2 + Math.random() * 0.15;
+    ec.strokeStyle = 'rgba(138, 22, 24, 0.55)';
+    ec.lineWidth = 1.8 + Math.random() * 1.5;
+    ec.beginPath();
+    ec.moveTo(256 + Math.cos(a) * 245, 256 + Math.sin(a) * 245);
+    ec.quadraticCurveTo(
+      256 + Math.cos(a + 0.1) * 165,
+      256 + Math.sin(a + 0.1) * 165,
+      256 + Math.cos(a) * 105,
+      256 + Math.sin(a) * 105
+    );
+    ec.stroke();
+  }
+  // Dark limbal ring & haunted deep-amber/crimson iris fibers
+  const irisR = 112;
+  ec.fillStyle = '#120709';
+  ec.beginPath();
+  ec.arc(256, 256, irisR + 8, 0, Math.PI * 2);
+  ec.fill();
+
+  const irisG = ec.createRadialGradient(256, 256, 24, 256, 256, irisR);
+  irisG.addColorStop(0, '#190606');
+  irisG.addColorStop(0.45, '#591012');
+  irisG.addColorStop(0.8, '#8c1d18');
+  irisG.addColorStop(1, '#260708');
+  ec.fillStyle = irisG;
+  ec.beginPath();
+  ec.arc(256, 256, irisR, 0, Math.PI * 2);
+  ec.fill();
+
+  for (let s = 0; s < 64; s++) {
+    const a = (s / 64) * Math.PI * 2;
+    ec.strokeStyle = s % 2 === 0 ? 'rgba(220, 72, 48, 0.45)' : 'rgba(18, 4, 6, 0.5)';
+    ec.lineWidth = 2;
+    ec.beginPath();
+    ec.moveTo(256 + Math.cos(a) * 44, 256 + Math.sin(a) * 44);
+    ec.lineTo(256 + Math.cos(a) * (irisR - 4), 256 + Math.sin(a) * (irisR - 4));
+    ec.stroke();
+  }
+
+  // Deep dilated pupil
+  ec.fillStyle = '#040203';
+  ec.beginPath();
+  ec.arc(256, 256, 46, 0, Math.PI * 2);
+  ec.fill();
+
+  // Sharp corneal specular catchlight
+  ec.fillStyle = 'rgba(255, 242, 224, 0.88)';
+  ec.beginPath();
+  ec.ellipse(234, 232, 16, 11, -0.4, 0, Math.PI * 2);
+  ec.fill();
+  ec.fillStyle = 'rgba(255, 242, 224, 0.45)';
+  ec.beginPath();
+  ec.arc(276, 274, 7, 0, Math.PI * 2);
+  ec.fill();
+
+  const manjulikaEyeMap = configureTexture(eyeC, true, 1, 1, maxAniso);
+  manjulikaEyeMap.wrapS = THREE.ClampToEdgeWrapping;
+  manjulikaEyeMap.wrapT = THREE.ClampToEdgeWrapping;
+  allTextures.push(manjulikaEyeMap);
+
   return {
     wallMap,
     wallBump,
@@ -389,6 +762,10 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     sandstoneBump,
     parchmentMap,
     portraitMap,
+    manjulikaFaceMap,
+    manjulikaFaceBump,
+    manjulikaFaceRoughness,
+    manjulikaEyeMap,
     dispose: () => {
       allTextures.forEach((t) => t.dispose());
     },

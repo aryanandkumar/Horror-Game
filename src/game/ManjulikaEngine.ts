@@ -120,6 +120,10 @@ export class ManjulikaEngine {
 
   // Input state
   private keys: Record<string, boolean> = {};
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private touchSprint = false;
+  private isTouchDevice = false;
   private raycaster = new THREE.Raycaster();
   private centerNDC = new THREE.Vector2(0, 0);
   private currentTarget: { type: string; id?: string; label: string } | null = null;
@@ -139,6 +143,9 @@ export class ManjulikaEngine {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
     this.isSoftwareGl = detectSoftwareWebGL();
+    this.isTouchDevice =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
     this.audio = new HorrorAudioEngine();
 
     // Renderer
@@ -413,7 +420,40 @@ export class ManjulikaEngine {
     this.emitHud(true);
   }
 
+  public setTouchMove(x: number, y: number): void {
+    this.touchMoveX = THREE.MathUtils.clamp(x, -1, 1);
+    this.touchMoveY = THREE.MathUtils.clamp(y, -1, 1);
+  }
+
+  public setTouchSprint(active: boolean): void {
+    this.touchSprint = active;
+  }
+
+  public toggleFlashlight(): void {
+    if (this.phase !== 'playing') return;
+    this.flashlightOn = !this.flashlightOn;
+    this.emitHud(true);
+  }
+
+  public addLookDelta(dx: number, dy: number): void {
+    if (this.phase !== 'playing' || this.activeNote || this.mapOpen || this.talkMenuOpen) return;
+    const sensitivity = this.isTouchDevice ? 0.0052 : 0.0022;
+    this.yaw -= dx * sensitivity;
+    this.pitch -= dy * sensitivity;
+
+    if (this.isHiding && this.currentAlmirah) {
+      const base = this.currentAlmirah.lookAngle;
+      const diff = Math.atan2(Math.sin(this.yaw - base), Math.cos(this.yaw - base));
+      const clamped = THREE.MathUtils.clamp(diff, -0.58, 0.58);
+      this.yaw = base + clamped;
+      this.pitch = THREE.MathUtils.clamp(this.pitch, -0.45, 0.45);
+    } else {
+      this.pitch = THREE.MathUtils.clamp(this.pitch, -1.35, 1.35);
+    }
+  }
+
   public requestPointerLockSafe(): void {
+    if (this.isTouchDevice) return;
     try {
       const el = this.renderer.domElement;
       if (document.pointerLockElement !== el && el.requestPointerLock) {
@@ -613,8 +653,8 @@ export class ManjulikaEngine {
     this.keys[e.code] = false;
   };
 
-  private dropSelectedItem(): void {
-    if (this.isHiding) return;
+  public dropSelectedItem(): void {
+    if (this.phase !== 'playing' || this.isHiding) return;
     const itemId = this.inventory[this.selectedSlot];
     if (!itemId) return;
 
@@ -912,14 +952,18 @@ export class ManjulikaEngine {
       return;
     }
 
-    const moveF =
+    const keyMoveF =
       (this.keys['KeyW'] || this.keys['ArrowUp'] ? 1 : 0) -
       (this.keys['KeyS'] || this.keys['ArrowDown'] ? 1 : 0);
-    const moveR = (this.keys['KeyD'] ? 1 : 0) - (this.keys['KeyA'] ? 1 : 0);
+    const keyMoveR = (this.keys['KeyD'] ? 1 : 0) - (this.keys['KeyA'] ? 1 : 0);
+
+    const moveF = THREE.MathUtils.clamp(keyMoveF + this.touchMoveY, -1, 1);
+    const moveR = THREE.MathUtils.clamp(keyMoveR + this.touchMoveX, -1, 1);
+    const isMoving = Math.abs(moveF) > 0.08 || Math.abs(moveR) > 0.08;
 
     const wantsSprint =
-      (this.keys['ShiftLeft'] || this.keys['ShiftRight']) &&
-      (moveF !== 0 || moveR !== 0) &&
+      (this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.touchSprint) &&
+      isMoving &&
       this.stamina > 2;
 
     if (wantsSprint) {
@@ -930,19 +974,21 @@ export class ManjulikaEngine {
 
     const speed = wantsSprint ? SPRINT_SPEED : WALK_SPEED;
 
-    if (moveF !== 0 || moveR !== 0) {
+    if (isMoving) {
       _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
       _v1.set(0, 0, 0)
         .addScaledVector(_forward, moveF)
-        .addScaledVector(_right, moveR)
-        .normalize()
-        .multiplyScalar(speed * dt);
+        .addScaledVector(_right, moveR);
+      const mag = Math.min(1, _v1.length());
+      if (mag > 0.001) {
+        _v1.normalize().multiplyScalar(speed * mag * dt);
+      }
 
       this.moveWithCollision(_v1.x, _v1.z);
 
-      this.headBobPhase += dt * (wantsSprint ? 13 : 8.5);
+      this.headBobPhase += dt * (wantsSprint ? 13 : 8.5) * mag;
       this.audio.playFootstep(wantsSprint);
     } else {
       this.headBobPhase = 0;
@@ -1192,8 +1238,15 @@ export class ManjulikaEngine {
       this.investigatePos.set(this.playerPos.x, playerFeetY, this.playerPos.z);
     }
 
-    // Proximity, Crying & Spoken Voice Dialogue cues
+    // Proximity, Directional 3D Voice Panning, Crying & Spoken Dialogue cues
     const prox = THREE.MathUtils.clamp(1 - distToPlayer / 20, 0, 1);
+    const dxToGhost = this.manjulikaPos.x - this.playerPos.x;
+    const dzToGhost = this.manjulikaPos.z - this.playerPos.z;
+    const rightX = Math.cos(this.yaw);
+    const rightZ = -Math.sin(this.yaw);
+    const pan = horizDist > 0.2 ? (dxToGhost * rightX + dzToGhost * rightZ) / horizDist : 0;
+    this.audio.setSpatialListener(pan, prox);
+
     this.dangerLevel = this.aiState === 'chase' ? Math.max(0.65, prox) : prox * 0.85;
     this.audio.playGhungroo(prox, this.aiState === 'chase');
     this.audio.playHeartbeat(this.dangerLevel);
@@ -1287,7 +1340,7 @@ export class ManjulikaEngine {
       }
     }
 
-    // Animate Manjulika rig (ghostly float, head twitch, outstretched claws)
+    // Animate Manjulika rig (ghostly float, head twitch, blinking lids, speaking jaw, outstretched claws)
     const chaseIntensity = this.aiState === 'chase' ? 1 : 0.35;
     this.manjulika.group.position.set(
       this.manjulikaPos.x,
@@ -1295,7 +1348,28 @@ export class ManjulikaEngine {
       this.manjulikaPos.z
     );
     this.manjulika.group.rotation.y = this.manjulikaYaw;
-    this.manjulika.head.rotation.z = Math.sin(elapsed * 7.2) * 0.16 * chaseIntensity + Math.sin(elapsed * 1.9) * 0.12;
+    this.manjulika.head.rotation.z =
+      Math.sin(elapsed * 7.2) * 0.14 * chaseIntensity + Math.sin(elapsed * 1.9) * 0.1;
+    this.manjulika.head.rotation.x = Math.sin(elapsed * 2.1) * 0.05;
+
+    // Jaw opens eerily when speaking/weeping or chasing
+    const isTalking = this.audio.isSpeaking();
+    const targetJawY =
+      this.aiState === 'chase'
+        ? 1.15 + Math.abs(Math.sin(elapsed * 12)) * 0.85
+        : isTalking
+          ? 0.72 + Math.abs(Math.sin(elapsed * 10.5)) * 0.68
+          : 0.48 + Math.sin(elapsed * 1.8) * 0.08;
+    this.manjulika.jaw.scale.y = THREE.MathUtils.damp(this.manjulika.jaw.scale.y, targetJawY, 16, dt);
+
+    // Subtle natural blinking (wider staring eyes while chasing)
+    const blinkCycle = elapsed % 3.6;
+    const isBlinking = this.aiState !== 'chase' && blinkCycle > 3.44;
+    const targetLidRot = this.aiState === 'chase' ? -1.12 : isBlinking ? 0.05 : -0.78;
+    for (const lid of this.manjulika.eyelids) {
+      lid.rotation.x = THREE.MathUtils.damp(lid.rotation.x, targetLidRot, 24, dt);
+    }
+
     this.manjulika.leftArm.rotation.x = -0.55 - Math.sin(elapsed * 6) * 0.18 * chaseIntensity;
     this.manjulika.rightArm.rotation.x = -0.55 + Math.sin(elapsed * 6) * 0.18 * chaseIntensity;
     this.manjulika.auraLight.intensity = this.aiState === 'chase' ? 2.4 : 1.1;
@@ -1310,19 +1384,27 @@ export class ManjulikaEngine {
     this.phase = 'jumpscare';
     this.jumpscareTimer = 1.45;
     this.keys = {};
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
     this.mapOpen = false;
     this.talkMenuOpen = false;
     this.isHiding = false;
     this.currentAlmirah = null;
     this.sawPlayerHide = false;
     this.audio.playJumpscare();
+    this.audio.setSpatialListener(0, 1.0);
 
-    // Place Manjulika directly in front of camera
+    // Place Manjulika directly in front of camera so her detailed face fills the frame
     _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    this.manjulika.group.position.copy(this.camera.position).addScaledVector(_forward, 0.92);
-    this.manjulika.group.position.y = this.camera.position.y - 1.58;
+    this.manjulika.group.position.copy(this.camera.position).addScaledVector(_forward, 0.78);
+    this.manjulika.group.position.y = this.camera.position.y - 1.56;
     this.manjulika.group.lookAt(this.camera.position.x, this.manjulika.group.position.y, this.camera.position.z);
-    this.manjulika.auraLight.intensity = 6.0;
+    this.manjulika.auraLight.intensity = 6.2;
+    this.manjulika.jaw.scale.y = 2.4;
+    for (const lid of this.manjulika.eyelids) {
+      lid.rotation.x = -1.25;
+    }
     this.emitHud(true);
   }
 
@@ -1330,6 +1412,7 @@ export class ManjulikaEngine {
     this.jumpscareTimer -= dt;
     this.camera.rotation.z = Math.sin(elapsed * 55) * 0.12;
     this.manjulika.head.rotation.z = Math.sin(elapsed * 40) * 0.35;
+    this.manjulika.jaw.scale.y = 2.1 + Math.sin(elapsed * 32) * 0.45;
 
     if (this.jumpscareTimer <= 0) {
       this.camera.rotation.z = 0;

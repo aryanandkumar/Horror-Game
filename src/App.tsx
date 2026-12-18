@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { EndScreens } from './components/EndScreens';
 import { GameHUD } from './components/GameHUD';
 import { TitleScreen } from './components/TitleScreen';
@@ -64,9 +64,29 @@ export function App() {
     }
   }, []);
 
-  const handleStart = () => {
+  const handleStart = useCallback(() => {
     engineRef.current?.startNewGame(difficulty);
-  };
+  }, [difficulty]);
+
+  const handleTouchMove = useCallback((x: number, y: number) => {
+    engineRef.current?.setTouchMove(x, y);
+  }, []);
+
+  const handleTouchLook = useCallback((dx: number, dy: number) => {
+    engineRef.current?.addLookDelta(dx, dy);
+  }, []);
+
+  const handleTouchSprint = useCallback((active: boolean) => {
+    engineRef.current?.setTouchSprint(active);
+  }, []);
+
+  const handleToggleFlashlight = useCallback(() => {
+    engineRef.current?.toggleFlashlight();
+  }, []);
+
+  const handleDropItem = useCallback(() => {
+    engineRef.current?.dropSelectedItem();
+  }, []);
 
   if (webglError) {
     return (
@@ -78,7 +98,7 @@ export function App() {
   }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#080709] select-none">
+    <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#080709] select-none">
       {/* Dedicated isolated WebGL mount container */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
@@ -106,6 +126,11 @@ export function App() {
           onCloseMap={() => engineRef.current?.setMapOpen(false)}
           onToggleTalkMenu={() => engineRef.current?.toggleTalkMenu()}
           onTalkToManjulika={(topic) => engineRef.current?.talkToManjulika(topic)}
+          onTouchMove={handleTouchMove}
+          onTouchLook={handleTouchLook}
+          onTouchSprint={handleTouchSprint}
+          onToggleFlashlight={handleToggleFlashlight}
+          onDropItem={handleDropItem}
         />
       )}
 

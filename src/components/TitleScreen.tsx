@@ -49,14 +49,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         type="button"
         onClick={onToggleMute}
         aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-        className="absolute top-6 right-6 z-20 flex items-center gap-2 rounded-lg border border-white/15 bg-[#120f12]/90 px-4 py-2 text-sm font-medium text-[#EAE2D6] transition-colors hover:border-amber-500/40 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer"
+        className="absolute top-4 right-4 z-20 flex items-center gap-2 rounded-lg border border-white/15 bg-[#120f12]/90 px-3 py-2 text-xs font-medium text-[#EAE2D6] transition-colors hover:border-amber-500/40 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer sm:top-6 sm:right-6 sm:px-4 sm:text-sm"
       >
         {muted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4 text-amber-400" />}
-        <span>{muted ? 'Audio Muted' : 'Audio On'}</span>
+        <span className="hidden sm:inline">{muted ? 'Audio Muted' : 'Audio On'}</span>
       </button>
 
       {/* Main Left Editorial Column */}
-      <div className="relative z-10 flex h-full w-full max-w-2xl flex-col justify-center px-8 py-12 sm:px-14 lg:px-20">
+      <div className="relative z-10 flex h-full w-full max-w-2xl flex-col justify-start overflow-y-auto px-5 py-16 sm:justify-center sm:px-14 sm:py-12 lg:px-20">
         <p className="mb-3 text-xs font-medium tracking-[0.22em] text-amber-400/90 uppercase">
           Rajgarh Haveli · First-Person Survival Horror
         </p>

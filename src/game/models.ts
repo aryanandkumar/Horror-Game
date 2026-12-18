@@ -5,12 +5,14 @@ import { ItemId } from './types';
 export interface ManjulikaRig {
   group: THREE.Group;
   head: THREE.Group;
+  jaw: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
   torso: THREE.Group;
   skirt: THREE.Mesh;
   eyeLeft: THREE.Mesh;
   eyeRight: THREE.Mesh;
+  eyelids: THREE.Mesh[];
   auraLight: THREE.PointLight;
 }
 
@@ -49,46 +51,81 @@ export function createManjulikaModel(textures: ProceduralTextureSet): ManjulikaR
     side: THREE.DoubleSide,
   });
 
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xc8bdb2,
-    roughness: 0.58,
-    metalness: 0.04,
+  const skinMat = new THREE.MeshPhysicalMaterial({
+    color: 0xbda797,
+    roughness: 0.62,
+    metalness: 0.02,
+    sheen: 0.25,
+    sheenColor: new THREE.Color(0x8e5c52),
+    sheenRoughness: 0.72,
   });
 
-  const tearMat = new THREE.MeshStandardMaterial({
-    color: 0x3b0d11,
-    roughness: 0.15,
-    metalness: 0.1,
+  const faceSkinMat = new THREE.MeshPhysicalMaterial({
+    map: textures.manjulikaFaceMap,
+    bumpMap: textures.manjulikaFaceBump,
+    bumpScale: 0.008,
+    roughnessMap: textures.manjulikaFaceRoughness,
+    roughness: 0.78,
+    metalness: 0.02,
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.42,
+    sheen: 0.28,
+    sheenColor: new THREE.Color(0x9b645a),
+    sheenRoughness: 0.68,
   });
 
-  const hairMat = new THREE.MeshStandardMaterial({
-    color: 0x09080a,
-    roughness: 0.88,
-    metalness: 0.06,
+  const hairMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0b090c,
+    roughness: 0.48,
+    metalness: 0.08,
+    clearcoat: 0.28,
+    clearcoatRoughness: 0.4,
   });
 
   const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xd49b2a,
-    roughness: 0.24,
-    metalness: 0.88,
+    color: 0xd9a132,
+    roughness: 0.22,
+    metalness: 0.9,
   });
 
   const redBangleMat = new THREE.MeshStandardMaterial({
     color: 0x991b1b,
-    roughness: 0.3,
+    roughness: 0.28,
     metalness: 0.25,
   });
 
-  const eyeSocketMat = new THREE.MeshStandardMaterial({
-    color: 0x160c0e,
-    roughness: 0.9,
+  const rubyMat = new THREE.MeshPhysicalMaterial({
+    color: 0x991b1b,
+    emissive: 0x3b0608,
+    roughness: 0.15,
+    metalness: 0.15,
+    clearcoat: 1.0,
   });
 
-  const eyeMat = new THREE.MeshStandardMaterial({
-    color: 0xff2424,
-    emissive: 0xdc2626,
-    emissiveIntensity: 2.6,
-    roughness: 0.18,
+  const realisticEyeMat = new THREE.MeshPhysicalMaterial({
+    map: textures.manjulikaEyeMap,
+    roughness: 0.08,
+    metalness: 0.02,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    emissive: new THREE.Color(0x2a0606),
+    emissiveMap: textures.manjulikaEyeMap,
+    emissiveIntensity: 0.65,
+  });
+
+  const eyelidMat = new THREE.MeshStandardMaterial({
+    color: 0x624d47,
+    roughness: 0.65,
+  });
+
+  const mouthInnerMat = new THREE.MeshStandardMaterial({
+    color: 0x160306,
+    roughness: 0.4,
+  });
+
+  const teethMat = new THREE.MeshStandardMaterial({
+    color: 0xcabfaf,
+    roughness: 0.35,
   });
 
   // 1. Pleated Saree Skirt (Anatomical hip-to-ankle LatheGeometry with fabric pleats)
@@ -204,96 +241,232 @@ export function createManjulikaModel(textures: ProceduralTextureSet): ManjulikaR
   necklace.position.set(0, 0.43, 0.04);
   torso.add(necklace);
 
-  // 4. Sculpted Neck, Jawline, Face & Cascading Hair Locks
+  // 4. Anatomically Sculpted Neck, Realistic Face Mesh, Eyes, Blinking Lids, Jaw, Jewelry & Layered Hair
   const head = new THREE.Group();
   head.position.set(0, 0.46, 0.01);
   torso.add(head);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.056, 0.11, 14), skinMat);
-  neck.position.y = 0.03;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.056, 0.12, 18), skinMat);
+  neck.position.set(0, 0.035, -0.004);
   head.add(neck);
 
-  // Cranium + Tapered Chin/Jaw
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.115, 22, 18), skinMat);
-  cranium.scale.set(0.86, 1.06, 0.96);
-  cranium.position.set(0, 0.175, 0);
+  // Subtle collarbone neck tendon hollow
+  const throat = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.058, 0.04, 14), skinMat);
+  throat.scale.set(1.25, 1, 0.82);
+  throat.position.set(0, -0.015, 0.006);
+  head.add(throat);
+
+  // Sculpted high-resolution anatomical head geometry with front-projected face UVs
+  const headCenterY = 0.165;
+  const headGeo = new THREE.SphereGeometry(0.116, 44, 34);
+  const hPos = headGeo.attributes.position;
+  const hUv = headGeo.attributes.uv;
+
+  for (let i = 0; i < hPos.count; i++) {
+    let x = hPos.getX(i);
+    let y = hPos.getY(i);
+    let z = hPos.getZ(i);
+
+    // Base adult female cranial proportions (oval, slightly narrower at jaw)
+    x *= 0.81;
+    y *= 1.07;
+    z *= 0.96;
+
+    // Taper lower jaw smoothly into feminine chin
+    if (y < 0) {
+      const jawT = Math.min(1, -y / 0.118);
+      x *= 1 - jawT * 0.28;
+      if (z > 0) {
+        z *= 1 - jawT * 0.06;
+        // Chin prominence
+        const chinGauss = Math.exp(-((x / 0.034) ** 2 + ((y + 0.095) / 0.025) ** 2));
+        z += chinGauss * 0.014;
+      }
+    }
+
+    if (z > 0) {
+      // Subtle brow ridge
+      const brow = Math.exp(-(((y - 0.038) / 0.018) ** 2)) * Math.exp(-((x / 0.062) ** 2));
+      z += brow * 0.009;
+
+      // Sunken orbital eye sockets
+      const lEye = Math.exp(-(((x + 0.034) / 0.022) ** 2 + ((y - 0.017) / 0.016) ** 2));
+      const rEye = Math.exp(-(((x - 0.034) / 0.022) ** 2 + ((y - 0.017) / 0.016) ** 2));
+      z -= (lEye + rEye) * 0.019;
+
+      // Sculpted cheekbones
+      const lCheek = Math.exp(-(((x + 0.052) / 0.026) ** 2 + ((y + 0.008) / 0.022) ** 2));
+      const rCheek = Math.exp(-(((x - 0.052) / 0.026) ** 2 + ((y + 0.008) / 0.022) ** 2));
+      z += (lCheek + rCheek) * 0.012;
+
+      // Hollowed lower cheeks below cheekbones
+      const lHollow = Math.exp(-(((x + 0.048) / 0.024) ** 2 + ((y + 0.042) / 0.024) ** 2));
+      const rHollow = Math.exp(-(((x - 0.048) / 0.024) ** 2 + ((y + 0.042) / 0.024) ** 2));
+      z -= (lHollow + rHollow) * 0.008;
+
+      // Sculpted straight nasal bridge & rounded tip
+      const noseRidge =
+        Math.exp(-((x / 0.0125) ** 2)) *
+        Math.max(0, 1 - Math.abs(y - 0.002) / 0.036);
+      const noseTip = Math.exp(-((x / 0.013) ** 2 + ((y + 0.016) / 0.011) ** 2));
+      const nostrils =
+        Math.exp(-(((Math.abs(x) - 0.012) / 0.008) ** 2 + ((y + 0.020) / 0.007) ** 2));
+      z += noseRidge * 0.018 + noseTip * 0.014 + nostrils * 0.006;
+
+      // Subtle lip volume contour
+      const upperLip = Math.exp(-((x / 0.024) ** 2 + ((y + 0.042) / 0.008) ** 2));
+      const mouthLine = Math.exp(-((x / 0.025) ** 2 + ((y + 0.048) / 0.004) ** 2));
+      z += upperLip * 0.007 - mouthLine * 0.005;
+
+      // Exact front-projected UV coordinates matching manjulikaFaceMap
+      const u = THREE.MathUtils.clamp(0.5 + x / 0.325, 0.02, 0.98);
+      const v = THREE.MathUtils.clamp(0.5 + y / 0.26, 0.02, 0.98);
+      hUv.setXY(i, u, v);
+    } else {
+      // Back of head maps safely to outer shadowed skin/hair margin
+      const u = x < 0 ? 0.04 : 0.96;
+      const v = THREE.MathUtils.clamp(0.5 + y / 0.26, 0.05, 0.95);
+      hUv.setXY(i, u, v);
+    }
+
+    hPos.setXYZ(i, x, y, z);
+  }
+  headGeo.computeVertexNormals();
+
+  const cranium = new THREE.Mesh(headGeo, faceSkinMat);
+  cranium.position.set(0, headCenterY, 0);
   cranium.castShadow = true;
+  cranium.receiveShadow = true;
   head.add(cranium);
 
-  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.078, 16, 12), skinMat);
-  jaw.scale.set(0.82, 0.95, 0.88);
-  jaw.position.set(0, 0.12, 0.035);
-  head.add(jaw);
+  // Subtle sculpted ears with heavy bridal Gold Jhumka earrings
+  [-1, 1].forEach((side) => {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), skinMat);
+    ear.scale.set(0.42, 1.18, 0.72);
+    ear.position.set(side * 0.092, headCenterY - 0.006, 0.006);
+    head.add(ear);
 
-  // Nose bridge
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.052, 8), skinMat);
-  nose.rotation.x = Math.PI * 0.38;
-  nose.position.set(0, 0.165, 0.115);
-  head.add(nose);
-
-  // Sunken dark eye hollows & glowing crimson irises
-  const eyeGeo = new THREE.SphereGeometry(0.013, 10, 10);
-  const socketGeo = new THREE.SphereGeometry(0.025, 10, 10);
-
-  const leftSocket = new THREE.Mesh(socketGeo, eyeSocketMat);
-  leftSocket.scale.set(1.1, 0.85, 0.6);
-  leftSocket.position.set(-0.04, 0.185, 0.095);
-  head.add(leftSocket);
-
-  const rightSocket = new THREE.Mesh(socketGeo, eyeSocketMat);
-  rightSocket.scale.set(1.1, 0.85, 0.6);
-  rightSocket.position.set(0.04, 0.185, 0.095);
-  head.add(rightSocket);
-
-  const eyeLeft = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeLeft.position.set(-0.04, 0.185, 0.106);
-  head.add(eyeLeft);
-
-  const eyeRight = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeRight.position.set(0.04, 0.185, 0.106);
-  head.add(eyeRight);
-
-  // Glistening dark tear streaks running down her cheeks
-  [-0.04, 0.04].forEach((tx) => {
-    const tear = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.002, 0.065, 6), tearMat);
-    tear.position.set(tx, 0.142, 0.106);
-    head.add(tear);
+    const jhumkaGroup = new THREE.Group();
+    jhumkaGroup.position.set(side * 0.098, headCenterY - 0.028, 0.008);
+    const stud = new THREE.Mesh(new THREE.SphereGeometry(0.0075, 8, 8), goldMat);
+    jhumkaGroup.add(stud);
+    const dome = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.024, 12), goldMat);
+    dome.position.y = -0.022;
+    jhumkaGroup.add(dome);
+    const dropPearl = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 8, 8), rubyMat);
+    dropPearl.position.y = -0.036;
+    jhumkaGroup.add(dropPearl);
+    head.add(jhumkaGroup);
   });
 
-  // Smeared Sindoor & Bindi
-  const sindoor = new THREE.Mesh(
-    new THREE.BoxGeometry(0.018, 0.052, 0.012),
-    new THREE.MeshStandardMaterial({ color: 0xb91c1c, emissive: 0x450a0a, roughness: 0.4 })
-  );
-  sindoor.position.set(0, 0.25, 0.098);
-  head.add(sindoor);
+  // Animated lower jaw / mouth opening (opens wide when speaking, screaming, or jumpscaring)
+  const jaw = new THREE.Group();
+  jaw.position.set(0, headCenterY - 0.048, 0.088);
+  head.add(jaw);
 
-  // Dark parted lips
-  const lips = new THREE.Mesh(
-    new THREE.SphereGeometry(0.022, 10, 8),
-    new THREE.MeshBasicMaterial({ color: 0x1a0306 })
-  );
-  lips.scale.set(1.25, 0.72, 0.45);
-  lips.position.set(0, 0.112, 0.102);
-  head.add(lips);
+  const mouthOpening = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 10), mouthInnerMat);
+  mouthOpening.scale.set(1.06, 0.48, 0.45);
+  mouthOpening.position.set(0, -0.003, 0.001);
+  jaw.add(mouthOpening);
 
-  // Hair Crown + 10 Flowing Organic TubeGeometry Locks
-  const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.122, 18, 14), hairMat);
-  hairCrown.scale.set(0.92, 1.04, 1.02);
-  hairCrown.position.set(0, 0.195, -0.015);
+  // Subtle row of pale upper teeth visible when jaw drops open
+  const upperTeeth = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.006, 0.006), teethMat);
+  upperTeeth.position.set(0, 0.004, 0.006);
+  jaw.add(upperTeeth);
+
+  // Realistic Glossy Layered Human Eyes (bloodshot sclera + deep crimson-amber iris + specular catchlight)
+  const eyeGeo = new THREE.SphereGeometry(0.0145, 18, 14);
+  const buildEye = (x: number): THREE.Mesh => {
+    const eye = new THREE.Mesh(eyeGeo, realisticEyeMat);
+    eye.position.set(x, headCenterY + 0.017, 0.086);
+    // Rotate sphere so default texture front (u=0.5, v=0.5) faces +Z
+    eye.rotation.y = -Math.PI / 2;
+    head.add(eye);
+    return eye;
+  };
+  const eyeLeft = buildEye(-0.034);
+  const eyeRight = buildEye(0.034);
+
+  // Upper & lower sculpted dark-kajal eyelids (animated blinking in ManjulikaEngine)
+  const eyelids: THREE.Mesh[] = [];
+  [-0.034, 0.034].forEach((ex) => {
+    const upperLid = new THREE.Mesh(
+      new THREE.SphereGeometry(0.016, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
+      eyelidMat
+    );
+    upperLid.position.set(ex, headCenterY + 0.017, 0.0865);
+    upperLid.rotation.x = -0.78;
+    head.add(upperLid);
+    eyelids.push(upperLid);
+
+    const lowerRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.0142, 0.0022, 6, 14, Math.PI),
+      hairMat
+    );
+    lowerRim.position.set(ex, headCenterY + 0.016, 0.092);
+    lowerRim.rotation.z = Math.PI;
+    head.add(lowerRim);
+  });
+
+  // Ornate Bridal Maang Tikka on forehead hairline parting
+  const tikkaChain = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.002, 0.056, 6), goldMat);
+  tikkaChain.position.set(0, headCenterY + 0.086, 0.091);
+  tikkaChain.rotation.x = -0.55;
+  head.add(tikkaChain);
+
+  const tikkaPendant = new THREE.Mesh(new THREE.SphereGeometry(0.01, 10, 10), goldMat);
+  tikkaPendant.scale.set(1, 1.15, 0.45);
+  tikkaPendant.position.set(0, headCenterY + 0.062, 0.104);
+  head.add(tikkaPendant);
+
+  const tikkaGem = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 8, 8), rubyMat);
+  tikkaGem.position.set(0, headCenterY + 0.062, 0.1085);
+  head.add(tikkaGem);
+
+  // Subtle nose ring (Nath) — authentic bridal Indian horror silhouette
+  const nath = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0014, 6, 14), goldMat);
+  nath.position.set(0.016, headCenterY - 0.022, 0.118);
+  nath.rotation.y = Math.PI * 0.35;
+  head.add(nath);
+
+  // Hair Crown + 22 Multi-Layered Silky Flowing Locks framing cheeks & cascading down back
+  const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.118, 24, 18), hairMat);
+  hairCrown.scale.set(0.86, 1.07, 1.0);
+  hairCrown.position.set(0, headCenterY + 0.022, -0.02);
   head.add(hairCrown);
 
-  const lockAngles = [-2.6, -2.1, -1.65, -1.2, 1.2, 1.65, 2.1, 2.6, 2.95, -2.95];
-  lockAngles.forEach((ang, idx) => {
-    const rx = Math.sin(ang) * 0.11;
-    const rz = Math.cos(ang) * 0.11;
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(rx * 0.7, 0.24, rz * 0.7 - 0.01),
-      new THREE.Vector3(rx * 1.15, 0.08, rz * 1.15 - 0.02),
-      new THREE.Vector3(rx * 1.35 + (idx % 2 === 0 ? 0.02 : -0.02), -0.18, rz * 1.25 - 0.04),
-      new THREE.Vector3(rx * 1.25, -0.45, rz * 1.15 - 0.06),
+  // Subtle center-parted hair waves framing forehead temples without covering the face
+  [-1, 1].forEach((side) => {
+    const waveCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.014, headCenterY + 0.102, 0.072),
+      new THREE.Vector3(side * 0.064, headCenterY + 0.076, 0.078),
+      new THREE.Vector3(side * 0.088, headCenterY + 0.018, 0.064),
+      new THREE.Vector3(side * 0.095, headCenterY - 0.085, 0.056),
+      new THREE.Vector3(side * 0.108, headCenterY - 0.25, 0.038),
+      new THREE.Vector3(side * 0.115, headCenterY - 0.44, 0.02),
     ]);
-    const lock = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.032, 7, false), hairMat);
+    const wave = new THREE.Mesh(new THREE.TubeGeometry(waveCurve, 22, 0.018, 8, false), hairMat);
+    head.add(wave);
+  });
+
+  const lockAngles = [
+    -2.95, -2.65, -2.35, -2.05, -1.78, -1.52, -1.28, -1.08,
+    1.08, 1.28, 1.52, 1.78, 2.05, 2.35, 2.65, 2.95,
+    3.1, -3.1, 2.8, -2.8,
+  ];
+  lockAngles.forEach((ang, idx) => {
+    const rx = Math.sin(ang) * 0.098;
+    const rz = Math.cos(ang) * 0.105;
+    const spread = idx % 2 === 0 ? 0.018 : -0.018;
+    const lengthDrop = -0.36 - (idx % 4) * 0.055;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(rx * 0.72, headCenterY + 0.075, rz * 0.72 - 0.02),
+      new THREE.Vector3(rx * 1.12, headCenterY - 0.03, rz * 1.1 - 0.025),
+      new THREE.Vector3(rx * 1.32 + spread, headCenterY - 0.24, rz * 1.2 - 0.045),
+      new THREE.Vector3(rx * 1.26 - spread * 0.6, headCenterY + lengthDrop, rz * 1.12 - 0.065),
+    ]);
+    const radius = 0.016 + (idx % 3) * 0.0055;
+    const lock = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, radius, 7, false), hairMat);
     head.add(lock);
   });
 
@@ -375,12 +548,14 @@ export function createManjulikaModel(textures: ProceduralTextureSet): ManjulikaR
   return {
     group,
     head,
+    jaw,
     leftArm,
     rightArm,
     torso,
     skirt,
     eyeLeft,
     eyeRight,
+    eyelids,
     auraLight,
   };
 }
