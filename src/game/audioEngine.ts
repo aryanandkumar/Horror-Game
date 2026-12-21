@@ -16,19 +16,30 @@ export type VoiceContext =
   | 'door_unlocked'
   | 'exorcism';
 
+export type VoiceStatus = 'ready' | 'fallback' | 'loading' | 'unavailable';
+
+export interface AudioVolumes {
+  music: number;
+  voice: number;
+  sfx: number;
+  muted: boolean;
+}
+
 const CRYING_CLIPS: VoiceLineDef[] = [
   {
     id: 'cry_soft_1',
     text: 'Kyun... kyun band kar diya mujhe is andhere mein... bahut thand hai... koi toh suno...',
     subtitle: '[Manjulika weeps softly in the corridor...]',
-    style: 'Genuinely heartbroken Indian woman sobbing quietly with shaky tearful breathing, fragile grieving voice echoing in an ancient dark palace, deeply human and emotional, slow pacing',
+    style:
+      'Genuinely heartbroken Indian woman sobbing quietly with shaky tearful breathing, fragile grieving voice echoing in an ancient dark palace, deeply human and emotional, slow pacing',
     language: 'hi-IN',
   },
   {
     id: 'cry_soft_2',
     text: 'Mere ghungroo... mere pairon ki zanjeer... mujhe azaad kar do... please...',
     subtitle: '[A trembling, tearful sob echoes through the haveli...]',
-    style: 'Sorrowful crying young Indian woman weeping softly in Hindi, choked up voice breaking with tears and quiet gasps, haunting and tragic',
+    style:
+      'Sorrowful crying young Indian woman weeping softly in Hindi, choked up voice breaking with tears and quiet gasps, haunting and tragic',
     language: 'hi-IN',
   },
 ];
@@ -39,14 +50,16 @@ const VOICE_LINES: Record<VoiceContext, VoiceLineDef[]> = {
       id: 'patrol_1',
       text: 'Kahan chhupe ho... meri payal ki aawaaz aa rahi hai na... main tumhe dhoondh lungi...',
       subtitle: '“Kahan chhupe ho... meri payal ki aawaaz aa rahi hai na...”',
-      style: 'Chilling intimate Indian woman whispering slowly in a quiet echoing corridor, calm yet deeply unsettling natural human tone',
+      style:
+        'Chilling intimate Indian woman whispering slowly in a quiet echoing corridor, calm yet deeply unsettling natural human tone',
       language: 'hi-IN',
     },
     {
       id: 'patrol_2',
       text: 'Koi nahi jaata yahan se... sab mujhe yahin chhod gaye...',
       subtitle: '“Koi nahi jaata yahan se... sab mujhe yahin chhod gaye...”',
-      style: 'Eerie, mournful Indian woman speaking with quiet grief and dark menace, breathy and soft',
+      style:
+        'Eerie, mournful Indian woman speaking with quiet grief and dark menace, breathy and soft',
       language: 'hi-IN',
     },
     {
@@ -62,7 +75,8 @@ const VOICE_LINES: Record<VoiceContext, VoiceLineDef[]> = {
       id: 'chase_1',
       text: 'Mil gaye tum! Ab kahin nahi bhaag sakte! Meri haveli mein koi nahi bachta!',
       subtitle: '“Mil gaye tum! Ab kahin nahi bhaag sakte!”',
-      style: 'Fierce, breathless, furious Indian woman screaming in terror and rage while chasing someone down a dark stone hall',
+      style:
+        'Fierce, breathless, furious Indian woman screaming in terror and rage while chasing someone down a dark stone hall',
       language: 'hi-IN',
     },
     {
@@ -103,7 +117,8 @@ const VOICE_LINES: Record<VoiceContext, VoiceLineDef[]> = {
       id: 'unlock_1',
       text: 'Kisne khola mera kamra... ab tum kabhi bahar nahi jaa paoge...',
       subtitle: '“Kisne khola mera kamra... ab tum bahar nahi jaoge...”',
-      style: 'Cold, trembling, ominous Indian female voice reacting with quiet shock and dark anger',
+      style:
+        'Cold, trembling, ominous Indian female voice reacting with quiet shock and dark anger',
       language: 'hi-IN',
     },
   ],
@@ -112,7 +127,8 @@ const VOICE_LINES: Record<VoiceContext, VoiceLineDef[]> = {
       id: 'exorcism_1',
       text: 'Nahi! Yeh havan ki aag mujhe jala rahi hai! Chhod do mujhe... mukti de do!',
       subtitle: '“Nahi! Yeh havan ki aag mujhe jala rahi hai! Chhod do mujhe!”',
-      style: 'Agonized, desperate wailing Indian woman voice dissolving into tears and fading echoes',
+      style:
+        'Agonized, desperate wailing Indian woman voice dissolving into tears and fading echoes',
       language: 'hi-IN',
     },
   ],
@@ -143,29 +159,60 @@ const PLAYER_REPLY_LINES: Record<PlayerPromptTopic, VoiceLineDef> = {
   forgive: {
     id: 'reply_forgive',
     text: 'Agar mukti chahiye toh Havan Kund mein chaaron pavitra cheezein jalao... par main tumhe rokungi!',
-    subtitle: '“Agar mukti chahiye toh Havan Kund mein chaaron pavitra cheezein jalao... par main tumhe rokungi!”',
+    subtitle:
+      '“Agar mukti chahiye toh Havan Kund mein chaaron pavitra cheezein jalao... par main tumhe rokungi!”',
     style: 'Tragic, conflicted Indian woman voice shifting from tearful pleading to fierce anger',
     language: 'hi-IN',
   },
 };
 
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+/**
+ * Centralized AudioManager for Manjulika.
+ * Controls independent Music, Voice, and SFX buses, handles browser autoplay unlock,
+ * prevents overlapping voice clips, integrates with /api/voice (Express & Vercel serverless),
+ * and logs clear diagnostics for production debugging.
+ */
 export class HorrorAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private voiceBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
   private reverbNode: ConvolverNode | null = null;
   private echoDelay: DelayNode | null = null;
   private echoFeedback: GainNode | null = null;
   private voicePanner: StereoPannerNode | null = null;
   private voiceDistanceFilter: BiquadFilterNode | null = null;
+
   private droneOsc1: OscillatorNode | null = null;
   private droneOsc2: OscillatorNode | null = null;
+  private droneOsc3: OscillatorNode | null = null;
   private droneGain: GainNode | null = null;
+  private windSource: AudioBufferSourceNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
 
   private audioBufferCache = new Map<string, AudioBuffer>();
   private inFlightFetches = new Map<string, Promise<AudioBuffer | null>>();
+  private activeVoiceNodes: AudioBufferSourceNode[] = [];
+  private activeVoiceGain: GainNode | null = null;
+  private voiceToken = 0;
 
-  private muted = false;
+  private volumes: AudioVolumes = {
+    music: 0.72,
+    voice: 1.0,
+    sfx: 0.85,
+    muted: false,
+  };
+
   private started = false;
+  private paused = false;
+  private voiceHealthChecked = false;
+  private voiceStatus: VoiceStatus = 'ready';
   private ttsCooldownUntil = 0;
   private speakingUntilMs = 0;
 
@@ -174,11 +221,41 @@ export class HorrorAudioEngine {
   private lastHeartbeatTime = 0;
   private lastCryTime = 0;
   private lastSpeechTime = 0;
+  private lastAmbientEventTime = 0;
+
+  public async unlock(): Promise<boolean> {
+    this.init();
+    if (!this.ctx) {
+      console.error('[AudioManager] Web Audio API is not supported in this browser.');
+      return false;
+    }
+
+    try {
+      if (this.ctx.state === 'suspended') {
+        await this.ctx.resume();
+      }
+      this.applyBusGains();
+      if (!this.voiceHealthChecked) {
+        this.voiceHealthChecked = true;
+        void this.checkVoiceEndpointHealth();
+      }
+      // Warm up one priority clip safely after unlock
+      if (!this.audioBufferCache.has(CRYING_CLIPS[0].id)) {
+        void this.preloadLine(CRYING_CLIPS[0]);
+      }
+      return this.ctx.state === 'running';
+    } catch (err) {
+      console.error('[AudioManager] Failed to resume AudioContext:', err);
+      return false;
+    }
+  }
 
   public init(): void {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        this.ctx.resume().catch((err) => {
+          console.warn('[AudioManager] AudioContext resume deferred until user gesture:', err);
+        });
       }
       return;
     }
@@ -186,57 +263,172 @@ export class HorrorAudioEngine {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
+    if (!AudioCtx) {
+      this.voiceStatus = 'unavailable';
+      console.error('[AudioManager] No AudioContext available.');
+      return;
+    }
 
-    this.ctx = new AudioCtx();
+    try {
+      this.ctx = new AudioCtx();
+    } catch (err) {
+      this.voiceStatus = 'unavailable';
+      console.error('[AudioManager] Could not construct AudioContext:', err);
+      return;
+    }
+
+    // Master + Independent Buses
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.82;
+    this.masterGain.gain.value = this.volumes.muted ? 0 : 0.88;
     this.masterGain.connect(this.ctx.destination);
 
-    // 2.2s rich dark stone-haveli reverb impulse response
+    this.musicBus = this.ctx.createGain();
+    this.musicBus.gain.value = this.volumes.music;
+    this.musicBus.connect(this.masterGain);
+
+    this.voiceBus = this.ctx.createGain();
+    this.voiceBus.gain.value = this.volumes.voice;
+    this.voiceBus.connect(this.masterGain);
+
+    this.sfxBus = this.ctx.createGain();
+    this.sfxBus.gain.value = this.volumes.sfx;
+    this.sfxBus.connect(this.masterGain);
+
+    // 2.2s stone-haveli reverb connected to voiceBus (with dedicated wet control) & sfxBus
     this.reverbNode = this.createStoneReverb(2.2);
     const reverbGain = this.ctx.createGain();
-    reverbGain.gain.value = 0.52;
+    reverbGain.gain.value = 0.48;
     this.reverbNode.connect(reverbGain);
-    reverbGain.connect(this.masterGain);
+    reverbGain.connect(this.voiceBus);
 
-    // Subtle corridor slapback echo for distant voice trails
+    // Subtle corridor slapback echo for haunting trailing reflections
     this.echoDelay = this.ctx.createDelay(0.6);
     this.echoDelay.delayTime.value = 0.275;
     this.echoFeedback = this.ctx.createGain();
-    this.echoFeedback.gain.value = 0.26;
+    this.echoFeedback.gain.value = 0.24;
     const echoLP = this.ctx.createBiquadFilter();
     echoLP.type = 'lowpass';
     echoLP.frequency.value = 2100;
     const echoOut = this.ctx.createGain();
-    echoOut.gain.value = 0.28;
+    echoOut.gain.value = 0.26;
     this.echoDelay.connect(echoLP);
     echoLP.connect(this.echoFeedback);
     this.echoFeedback.connect(this.echoDelay);
     echoLP.connect(echoOut);
-    echoOut.connect(this.masterGain);
+    echoOut.connect(this.voiceBus);
 
-    // Spatial distance filter + stereo panner for Manjulika's voice & ghungroo
+    // Spatial distance filter + stereo panner for Manjulika's voice
     this.voiceDistanceFilter = this.ctx.createBiquadFilter();
     this.voiceDistanceFilter.type = 'lowpass';
     this.voiceDistanceFilter.frequency.value = 6500;
     this.voicePanner = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
     if (this.voicePanner) {
       this.voiceDistanceFilter.connect(this.voicePanner);
-      this.voicePanner.connect(this.masterGain);
+      this.voicePanner.connect(this.voiceBus);
       this.voicePanner.connect(this.reverbNode);
       this.voicePanner.connect(this.echoDelay);
     } else {
-      this.voiceDistanceFilter.connect(this.masterGain);
+      this.voiceDistanceFilter.connect(this.voiceBus);
       this.voiceDistanceFilter.connect(this.reverbNode);
       this.voiceDistanceFilter.connect(this.echoDelay);
     }
 
-    this.startAmbientDrone();
+    this.startAmbientMusic();
+    this.applyBusGains();
     this.started = true;
+    console.info('[AudioManager] Initialized successfully (state:', this.ctx.state, ')');
+  }
 
-    // Warm up just 1 priority crying clip at startup to respect TTS rate limits
-    void this.preloadLine(CRYING_CLIPS[0]);
+  private async checkVoiceEndpointHealth(): Promise<void> {
+    try {
+      const res = await fetch('/api/voice', { method: 'GET' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        this.voiceStatus = 'fallback';
+        console.error(
+          `[AudioManager] /api/voice health check failed (status ${res.status}, content-type: "${contentType}"). ` +
+            'Ensure api/voice.ts is deployed on Vercel and vercel.json routes /api/* properly.'
+        );
+        return;
+      }
+      const data = (await res.json()) as { configured?: boolean; rateLimited?: boolean };
+      if (!data.configured) {
+        this.voiceStatus = 'fallback';
+        console.error(
+          '[AudioManager] /api/voice is reachable, but GEMINI_API_KEY is NOT set in server environment variables. ' +
+            'Add GEMINI_API_KEY in Vercel Project Settings -> Environment Variables and redeploy.'
+        );
+        return;
+      }
+      this.voiceStatus = 'ready';
+      console.info('[AudioManager] /api/voice is healthy and configured.');
+    } catch (err) {
+      this.voiceStatus = 'fallback';
+      console.warn('[AudioManager] /api/voice health check network error:', err);
+    }
+  }
+
+  public getVoiceStatus(): VoiceStatus {
+    return this.voiceStatus;
+  }
+
+  public setVolumes(next: Partial<AudioVolumes>): void {
+    if (typeof next.music === 'number') this.volumes.music = clamp01(next.music);
+    if (typeof next.voice === 'number') this.volumes.voice = clamp01(next.voice);
+    if (typeof next.sfx === 'number') this.volumes.sfx = clamp01(next.sfx);
+    if (typeof next.muted === 'boolean') this.volumes.muted = next.muted;
+    this.applyBusGains();
+  }
+
+  public getVolumes(): AudioVolumes {
+    return { ...this.volumes };
+  }
+
+  public setMuted(muted: boolean): void {
+    this.volumes.muted = muted;
+    this.applyBusGains();
+  }
+
+  public isMuted(): boolean {
+    return this.volumes.muted;
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (paused) {
+      this.stopActiveVoice();
+    }
+    this.applyBusGains();
+  }
+
+  public resetForNewGame(): void {
+    this.stopActiveVoice();
+    this.paused = false;
+    this.lastStepTime = 0;
+    this.lastGhungrooTime = 0;
+    this.lastHeartbeatTime = 0;
+    this.lastCryTime = 0;
+    this.lastSpeechTime = 0;
+    this.lastAmbientEventTime = 0;
+    this.speakingUntilMs = 0;
+    this.applyBusGains();
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch((err) => {
+        console.warn('[AudioManager] Resume on restart failed:', err);
+      });
+    }
+  }
+
+  private applyBusGains(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const masterTarget = this.volumes.muted ? 0 : 0.88;
+    const pauseDuck = this.paused ? 0.25 : 1.0;
+
+    this.masterGain?.gain.setTargetAtTime(masterTarget, now, 0.05);
+    this.musicBus?.gain.setTargetAtTime(this.volumes.music * pauseDuck, now, 0.08);
+    this.voiceBus?.gain.setTargetAtTime(this.paused ? 0 : this.volumes.voice, now, 0.05);
+    this.sfxBus?.gain.setTargetAtTime(this.volumes.sfx * pauseDuck, now, 0.05);
   }
 
   public isSpeaking(): boolean {
@@ -251,10 +443,38 @@ export class HorrorAudioEngine {
       this.voicePanner.pan.setTargetAtTime(clampedPan, now, 0.08);
     }
     if (this.voiceDistanceFilter) {
-      // Muffle her voice naturally through stone walls when far away; crisp & terrifying up close
-      const cutoff = 1150 + Math.pow(Math.max(0, Math.min(1, proximity)), 1.3) * 8500;
+      const cutoff = 1150 + Math.pow(clamp01(proximity), 1.3) * 8500;
       this.voiceDistanceFilter.frequency.setTargetAtTime(cutoff, now, 0.1);
     }
+    // Modulate tension drone subtly with danger proximity
+    if (this.droneGain && !this.paused) {
+      const targetDrone = 0.065 + clamp01(proximity) * 0.065;
+      this.droneGain.gain.setTargetAtTime(targetDrone, now, 0.25);
+    }
+  }
+
+  public stopActiveVoice(): void {
+    this.voiceToken += 1;
+    const now = this.ctx?.currentTime ?? 0;
+    if (this.activeVoiceGain && this.ctx) {
+      try {
+        this.activeVoiceGain.gain.cancelScheduledValues(now);
+        this.activeVoiceGain.gain.setTargetAtTime(0.0001, now, 0.025);
+      } catch {
+        // ignore fade error
+      }
+    }
+    const oldNodes = this.activeVoiceNodes;
+    this.activeVoiceNodes = [];
+    this.activeVoiceGain = null;
+    for (const node of oldNodes) {
+      try {
+        node.stop(now + 0.08);
+      } catch {
+        // node may have already stopped
+      }
+    }
+    this.speakingUntilMs = 0;
   }
 
   private createStoneReverb(durationSec: number): ConvolverNode {
@@ -266,7 +486,6 @@ export class HorrorAudioEngine {
       for (let i = 0; i < length; i++) {
         const t = i / length;
         const decay = Math.pow(1 - t, 2.35);
-        // Subtle early reflections give real stone room character
         const earlyBoost = i < ctx.sampleRate * 0.045 ? 1.35 : 1.0;
         data[i] = (Math.random() * 2 - 1) * decay * earlyBoost;
       }
@@ -281,7 +500,9 @@ export class HorrorAudioEngine {
     const existing = this.audioBufferCache.get(line.id);
     if (existing) return existing;
 
-    if (Date.now() < this.ttsCooldownUntil) return null;
+    if (Date.now() < this.ttsCooldownUntil) {
+      return null;
+    }
 
     const inflight = this.inFlightFetches.get(line.id);
     if (inflight) return inflight;
@@ -298,15 +519,41 @@ export class HorrorAudioEngine {
             language: line.language,
           }),
         });
+
+        const contentType = res.headers.get('content-type') || '';
+
         if (res.status === 429) {
-          this.ttsCooldownUntil = Date.now() + 25000;
+          const waitJson = contentType.includes('application/json')
+            ? ((await res.json().catch(() => ({}))) as { retryAfterSec?: number })
+            : {};
+          const waitSec = waitJson.retryAfterSec ?? 25;
+          this.ttsCooldownUntil = Date.now() + waitSec * 1000;
+          console.warn(`[AudioManager] /api/voice rate-limited (429). Retrying after ${waitSec}s.`);
           return null;
         }
+
         if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          this.voiceStatus = 'fallback';
+          console.error(
+            `[AudioManager] /api/voice returned HTTP ${res.status} for line "${line.id}": ${errText.slice(0, 200)}`
+          );
           return null;
         }
-        const json = (await res.json()) as { audioBase64?: string };
-        if (!json.audioBase64 || !this.ctx) return null;
+
+        if (!contentType.includes('application/json')) {
+          this.voiceStatus = 'fallback';
+          console.error(
+            `[AudioManager] /api/voice returned unexpected content-type "${contentType}" (likely SPA rewrite hiding missing serverless function).`
+          );
+          return null;
+        }
+
+        const json = (await res.json()) as { audioBase64?: string; mimeType?: string };
+        if (!json.audioBase64 || !this.ctx) {
+          console.error(`[AudioManager] /api/voice response missing audioBase64 for line "${line.id}".`);
+          return null;
+        }
 
         const binary = atob(json.audioBase64);
         const bytes = new Uint8Array(binary.length);
@@ -315,8 +562,12 @@ export class HorrorAudioEngine {
         }
         const decoded = await this.ctx.decodeAudioData(bytes.buffer.slice(0));
         this.audioBufferCache.set(line.id, decoded);
+        this.voiceStatus = 'ready';
+        console.info(`[AudioManager] Loaded Manjulika voice line "${line.id}" (${decoded.duration.toFixed(1)}s)`);
         return decoded;
-      } catch {
+      } catch (err) {
+        this.voiceStatus = 'fallback';
+        console.error(`[AudioManager] Failed to load/decode voice line "${line.id}":`, err);
         return null;
       } finally {
         this.inFlightFetches.delete(line.id);
@@ -330,9 +581,20 @@ export class HorrorAudioEngine {
   private playDecodedVoiceBuffer(
     buffer: AudioBuffer,
     proximity: number,
-    layeredGhost = false
+    layeredGhost = false,
+    expectedToken?: number
   ): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.voiceBus || this.volumes.muted || this.paused) return;
+    if (expectedToken !== undefined && expectedToken !== this.voiceToken) return;
+
+    // Ensure AudioContext is running right before playback
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch((err) => console.warn('[AudioManager] Voice resume failed:', err));
+    }
+
+    // Prevent overlapping voices
+    this.stopActiveVoice();
+    const myToken = this.voiceToken;
     const now = this.ctx.currentTime;
 
     const hp = this.ctx.createBiquadFilter();
@@ -346,8 +608,9 @@ export class HorrorAudioEngine {
     presence.gain.value = 3.2;
 
     const dryGain = this.ctx.createGain();
-    const vol = Math.min(1.0, Math.max(0.28, 0.34 + proximity * 0.66));
-    dryGain.gain.value = vol;
+    const vol = Math.min(1.0, Math.max(0.32, 0.38 + proximity * 0.62));
+    dryGain.gain.setValueAtTime(0.001, now);
+    dryGain.gain.linearRampToValueAtTime(vol, now + 0.04);
 
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
@@ -358,11 +621,12 @@ export class HorrorAudioEngine {
     if (this.voiceDistanceFilter) {
       dryGain.connect(this.voiceDistanceFilter);
     } else {
-      dryGain.connect(this.masterGain);
+      dryGain.connect(this.voiceBus);
     }
+
+    const activeSources: AudioBufferSourceNode[] = [src];
     src.start(now);
 
-    // Subtle spectral double-layer during chases/exorcism/close whispers
     if (layeredGhost) {
       const ghostSrc = this.ctx.createBufferSource();
       ghostSrc.buffer = buffer;
@@ -373,35 +637,32 @@ export class HorrorAudioEngine {
       hp.connect(ghostGain);
       if (this.reverbNode) ghostGain.connect(this.reverbNode);
       ghostSrc.start(now + 0.055);
+      activeSources.push(ghostSrc);
     }
 
-    this.speakingUntilMs = Math.max(
-      this.speakingUntilMs,
-      performance.now() + buffer.duration * 1000
-    );
+    this.activeVoiceNodes = activeSources;
+    this.activeVoiceGain = dryGain;
+    this.speakingUntilMs = performance.now() + buffer.duration * 1000;
+
+    src.onended = () => {
+      if (this.voiceToken === myToken) {
+        this.activeVoiceNodes = [];
+        this.activeVoiceGain = null;
+      }
+    };
   }
 
-  public setMuted(muted: boolean): void {
-    this.muted = muted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.78, this.ctx.currentTime, 0.05);
-    }
-  }
-
-  public isMuted(): boolean {
-    return this.muted;
-  }
-
-  private startAmbientDrone(): void {
-    if (!this.ctx || !this.masterGain) return;
+  private startAmbientMusic(): void {
+    if (!this.ctx || !this.musicBus) return;
     const now = this.ctx.currentTime;
 
+    // Low eerie tanpura / horror sub-drone
     this.droneGain = this.ctx.createGain();
     this.droneGain.gain.value = 0.07;
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 165;
+    filter.frequency.value = 175;
 
     this.droneOsc1 = this.ctx.createOscillator();
     this.droneOsc1.type = 'sawtooth';
@@ -411,17 +672,151 @@ export class HorrorAudioEngine {
     this.droneOsc2.type = 'triangle';
     this.droneOsc2.frequency.setValueAtTime(47.2, now);
 
+    this.droneOsc3 = this.ctx.createOscillator();
+    this.droneOsc3.type = 'sine';
+    this.droneOsc3.frequency.setValueAtTime(65.41, now); // eerie fifth/C2 harmonic
+
+    const osc3Gain = this.ctx.createGain();
+    osc3Gain.gain.value = 0.28;
+
     this.droneOsc1.connect(filter);
     this.droneOsc2.connect(filter);
+    this.droneOsc3.connect(osc3Gain);
+    osc3Gain.connect(filter);
     filter.connect(this.droneGain);
-    this.droneGain.connect(this.masterGain);
+    this.droneGain.connect(this.musicBus);
 
     this.droneOsc1.start(now);
     this.droneOsc2.start(now);
+    this.droneOsc3.start(now);
+
+    // Subtle looping courtyard night wind bed
+    const windSec = 4;
+    const windLen = Math.floor(this.ctx.sampleRate * windSec);
+    const windBuf = this.ctx.createBuffer(1, windLen, this.ctx.sampleRate);
+    const data = windBuf.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < windLen; i++) {
+      const white = Math.random() * 2 - 1;
+      lastOut = (lastOut + 0.02 * white) / 1.02;
+      data[i] = lastOut * 2.6;
+    }
+
+    this.windSource = this.ctx.createBufferSource();
+    this.windSource.buffer = windBuf;
+    this.windSource.loop = true;
+
+    this.windFilter = this.ctx.createBiquadFilter();
+    this.windFilter.type = 'bandpass';
+    this.windFilter.frequency.value = 260;
+    this.windFilter.Q.value = 1.6;
+
+    this.windGain = this.ctx.createGain();
+    this.windGain.gain.value = 0.09;
+
+    this.windSource.connect(this.windFilter);
+    this.windFilter.connect(this.windGain);
+    this.windGain.connect(this.musicBus);
+    this.windSource.start(now);
+  }
+
+  public updateAmbience(elapsedSec: number, danger: number): void {
+    if (!this.ctx || !this.sfxBus || this.paused) return;
+
+    // Gentle moving wind swell
+    if (this.windFilter && this.windGain) {
+      const now = this.ctx.currentTime;
+      const swell = 210 + Math.sin(elapsedSec * 0.17) * 95 + danger * 180;
+      this.windFilter.frequency.setTargetAtTime(swell, now, 0.25);
+      this.windGain.gain.setTargetAtTime(0.075 + Math.sin(elapsedSec * 0.11) * 0.03 + danger * 0.05, now, 0.3);
+    }
+
+    if (this.volumes.muted) return;
+
+    // Occasional distant eerie haveli sounds (creaks, distant footsteps) for suspense
+    if (this.ctx.currentTime - this.lastAmbientEventTime > 14 + Math.random() * 14) {
+      this.lastAmbientEventTime = this.ctx.currentTime;
+      const roll = Math.random();
+      if (roll < 0.45) {
+        this.playDistantFootsteps();
+      } else if (roll < 0.8) {
+        this.playDistantWoodGroan();
+      } else {
+        this.playDistantTempleBell();
+      }
+    }
+  }
+
+  private playDistantFootsteps(): void {
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
+    const now = this.ctx.currentTime;
+    const pan = (Math.random() - 0.5) * 1.4;
+    const panner = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
+    if (panner) {
+      panner.pan.value = pan;
+      panner.connect(this.sfxBus);
+    }
+    const target = panner ?? this.sfxBus;
+
+    for (let i = 0; i < 3; i++) {
+      const t = now + i * 0.58;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(68, t);
+      osc.frequency.exponentialRampToValueAtTime(28, t + 0.11);
+      gain.gain.setValueAtTime(0.045, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.connect(gain);
+      gain.connect(target);
+      osc.start(t);
+      osc.stop(t + 0.16);
+    }
+  }
+
+  private playDistantWoodGroan(): void {
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(86, now);
+    osc.frequency.linearRampToValueAtTime(118, now + 0.55);
+    osc.frequency.linearRampToValueAtTime(72, now + 1.1);
+    filter.type = 'bandpass';
+    filter.frequency.value = 320;
+    filter.Q.value = 4.2;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.25);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 1.2);
+  }
+
+  private playDistantTempleBell(): void {
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
+    const now = this.ctx.currentTime;
+    [392, 784.5, 1179].forEach((f, idx) => {
+      if (!this.ctx || !this.sfxBus) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now);
+      gain.gain.setValueAtTime(0.032 / (idx + 1), now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 2.8);
+      osc.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 2.85);
+    });
   }
 
   public playFootstep(sprinting: boolean): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.sfxBus || this.volumes.muted || this.paused) return;
     const now = this.ctx.currentTime;
     const interval = sprinting ? 0.29 : 0.47;
     if (now - this.lastStepTime < interval) return;
@@ -430,20 +825,21 @@ export class HorrorAudioEngine {
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(sprinting ? 96 : 76, now);
+    const jitter = (Math.random() - 0.5) * 10;
+    osc.frequency.setValueAtTime((sprinting ? 96 : 76) + jitter, now);
     osc.frequency.exponentialRampToValueAtTime(30, now + 0.09);
 
     gain.gain.setValueAtTime(sprinting ? 0.19 : 0.1, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
 
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.11);
   }
 
   public playGhungroo(proximity: number, chasing: boolean): void {
-    if (!this.ctx || !this.masterGain || this.muted || proximity <= 0.04) return;
+    if (!this.ctx || !this.sfxBus || this.volumes.muted || this.paused || proximity <= 0.04) return;
     const now = this.ctx.currentTime;
     const interval = chasing ? 0.26 : 0.54;
     if (now - this.lastGhungrooTime < interval) return;
@@ -453,7 +849,7 @@ export class HorrorAudioEngine {
     const vol = Math.min(0.28, proximity * (chasing ? 0.28 : 0.16));
 
     freqs.forEach((f, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || !this.sfxBus) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sine';
@@ -464,22 +860,21 @@ export class HorrorAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.012 + 0.16);
 
       osc.connect(gain);
-      gain.connect(this.masterGain);
-      if (this.reverbNode) gain.connect(this.reverbNode);
+      gain.connect(this.sfxBus);
       osc.start(now + idx * 0.012);
       osc.stop(now + idx * 0.012 + 0.18);
     });
   }
 
   public playHeartbeat(danger: number): void {
-    if (!this.ctx || !this.masterGain || this.muted || danger < 0.28) return;
+    if (!this.ctx || !this.sfxBus || this.volumes.muted || this.paused || danger < 0.28) return;
     const now = this.ctx.currentTime;
     const interval = 1.05 - danger * 0.62;
     if (now - this.lastHeartbeatTime < interval) return;
     this.lastHeartbeatTime = now;
 
     const thump = (delay: number, amp: number) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || !this.sfxBus) return;
       const t = now + delay;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -489,7 +884,7 @@ export class HorrorAudioEngine {
       gain.gain.setValueAtTime(amp * danger, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(this.sfxBus);
       osc.start(t);
       osc.stop(t + 0.18);
     };
@@ -498,20 +893,22 @@ export class HorrorAudioEngine {
     thump(0.16, 0.2);
   }
 
-  /**
-   * Plays realistic Gemini TTS crying/weeping audio through stone reverb.
-   */
   public maybePlayCrying(proximity: number, chasing: boolean): string | null {
-    if (!this.ctx || !this.masterGain || this.muted || proximity < 0.08) return null;
+    if (!this.ctx || !this.voiceBus || this.volumes.muted || this.paused || proximity < 0.08) {
+      return null;
+    }
+    if (this.isSpeaking()) return null;
+
     const now = this.ctx.currentTime;
-    const cooldown = chasing ? 8.0 : 12.0;
+    const cooldown = chasing ? 8.5 : 13.0;
     if (now - this.lastCryTime < cooldown) return null;
     this.lastCryTime = now;
 
     const clip = CRYING_CLIPS[Math.floor(Math.random() * CRYING_CLIPS.length)];
+    const expectedToken = this.voiceToken;
     void this.preloadLine(clip).then((buf) => {
       if (buf) {
-        this.playDecodedVoiceBuffer(buf, proximity);
+        this.playDecodedVoiceBuffer(buf, proximity, false, expectedToken);
       } else {
         this.playFallbackBreathSob(proximity);
       }
@@ -521,12 +918,11 @@ export class HorrorAudioEngine {
   }
 
   private playFallbackBreathSob(proximity: number): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.voiceBus || this.volumes.muted || this.paused) return;
     const now = this.ctx.currentTime;
     const vol = Math.min(0.22, 0.06 + proximity * 0.16);
-    // Two organic trembling formant-filtered weeping sighs (more realistic than single noise burst)
     [0, 0.62].forEach((offset, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || !this.voiceBus) return;
       const t = now + offset;
       const dur = idx === 0 ? 0.52 : 0.78;
       const bufferSize = Math.floor(this.ctx.sampleRate * dur);
@@ -551,7 +947,7 @@ export class HorrorAudioEngine {
       if (this.voiceDistanceFilter) {
         gain.connect(this.voiceDistanceFilter);
       } else {
-        gain.connect(this.masterGain);
+        gain.connect(this.voiceBus);
       }
       noise.start(t);
     });
@@ -565,6 +961,7 @@ export class HorrorAudioEngine {
   ): string | null {
     const nowMs = performance.now();
     const minCooldown = force ? 2500 : 10500;
+    if (!force && this.isSpeaking()) return null;
     if (nowMs - this.lastSpeechTime < minCooldown) return null;
 
     const pool = VOICE_LINES[context];
@@ -572,9 +969,14 @@ export class HorrorAudioEngine {
     this.lastSpeechTime = nowMs;
     const layered = context === 'chase' || context === 'hiding_near' || context === 'exorcism';
 
+    if (force) {
+      this.stopActiveVoice();
+    }
+    const expectedToken = this.voiceToken;
+
     void this.preloadLine(line).then((buf) => {
       if (buf) {
-        this.playDecodedVoiceBuffer(buf, proximity, layered);
+        this.playDecodedVoiceBuffer(buf, proximity, layered, expectedToken);
       } else {
         this.playFallbackBreathSob(proximity);
       }
@@ -586,9 +988,12 @@ export class HorrorAudioEngine {
   public respondToPlayer(topic: PlayerPromptTopic, proximity: number): string {
     const line = PLAYER_REPLY_LINES[topic];
     this.lastSpeechTime = performance.now();
+    this.stopActiveVoice();
+    const expectedToken = this.voiceToken;
+
     void this.preloadLine(line).then((buf) => {
       if (buf) {
-        this.playDecodedVoiceBuffer(buf, Math.max(0.55, proximity), true);
+        this.playDecodedVoiceBuffer(buf, Math.max(0.55, proximity), true, expectedToken);
       } else {
         this.playFallbackBreathSob(Math.max(0.55, proximity));
       }
@@ -597,7 +1002,7 @@ export class HorrorAudioEngine {
   }
 
   public playDoorCreak(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
@@ -618,16 +1023,16 @@ export class HorrorAudioEngine {
 
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.46);
   }
 
   public playLockedRattle(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
     const now = this.ctx.currentTime;
     [0, 0.09].forEach((offset) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || !this.sfxBus) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'square';
@@ -636,18 +1041,18 @@ export class HorrorAudioEngine {
       gain.gain.setValueAtTime(0.11, now + offset);
       gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.07);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(this.sfxBus);
       osc.start(now + offset);
       osc.stop(now + offset + 0.08);
     });
   }
 
   public playPickup(isRelic: boolean): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
     const now = this.ctx.currentTime;
     const freqs = isRelic ? [523.25, 659.25, 783.99] : [698.46, 987.77];
     freqs.forEach((f, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || !this.sfxBus) return;
       const t = now + idx * 0.06;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -656,18 +1061,34 @@ export class HorrorAudioEngine {
       gain.gain.setValueAtTime(0.14, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(this.sfxBus);
       osc.start(t);
       osc.stop(t + 0.3);
     });
   }
 
+  public playFlashlightClick(): void {
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1250, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.03);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.04);
+  }
+
   public playTempleBell(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
     const now = this.ctx.currentTime;
     const partials = [440, 882, 1318, 1765];
     partials.forEach((f, i) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || !this.sfxBus) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sine';
@@ -675,19 +1096,19 @@ export class HorrorAudioEngine {
       gain.gain.setValueAtTime(0.22 / (i + 1), now);
       gain.gain.exponentialRampToValueAtTime(0.0008, now + 2.2);
       osc.connect(gain);
-      gain.connect(this.masterGain);
-      if (this.reverbNode) gain.connect(this.reverbNode);
+      gain.connect(this.sfxBus);
       osc.start(now);
       osc.stop(now + 2.25);
     });
   }
 
   public playJumpscare(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
+    this.stopActiveVoice();
     const now = this.ctx.currentTime;
     const freqs = [290, 415, 610, 940, 1280];
     freqs.forEach((f) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || !this.sfxBus) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sawtooth';
@@ -697,18 +1118,18 @@ export class HorrorAudioEngine {
       gain.gain.setValueAtTime(0.18, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(this.sfxBus);
       osc.start(now);
       osc.stop(now + 1.0);
     });
   }
 
   public playExorcismVictory(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
     const now = this.ctx.currentTime;
     const chord = [261.63, 329.63, 392.0, 523.25, 659.25];
     chord.forEach((f, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || !this.sfxBus) return;
       const t = now + idx * 0.12;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -717,18 +1138,20 @@ export class HorrorAudioEngine {
       gain.gain.setValueAtTime(0.18, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 2.6);
       osc.connect(gain);
-      gain.connect(this.masterGain);
-      if (this.reverbNode) gain.connect(this.reverbNode);
+      gain.connect(this.sfxBus);
       osc.start(t);
       osc.stop(t + 2.65);
     });
   }
 
   public dispose(): void {
+    this.stopActiveVoice();
     if (this.started && this.ctx) {
       try {
         this.droneOsc1?.stop();
         this.droneOsc2?.stop();
+        this.droneOsc3?.stop();
+        this.windSource?.stop();
         void this.ctx.close();
       } catch {
         // ignore close errors

@@ -5,6 +5,8 @@ import {
   KeyRound,
   MessageSquare,
   Pause,
+  RotateCcw,
+  Settings,
   BookOpen,
   Sparkles,
   Volume2,
@@ -33,6 +35,8 @@ interface GameHUDProps {
   onTouchSprint: (active: boolean) => void;
   onToggleFlashlight: () => void;
   onDropItem: () => void;
+  onOpenSettings: () => void;
+  onRestart: () => void;
 }
 
 const FLOOR_NAME: Record<FloorLevel, string> = {
@@ -85,6 +89,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onTouchSprint,
   onToggleFlashlight,
   onDropItem,
+  onOpenSettings,
+  onRestart,
 }) => {
   const isTouchDevice = useIsTouchDevice();
   const showVignette = hud.dangerLevel > 0.18 || hud.phase === 'jumpscare';
@@ -186,6 +192,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 </span>
               </div>
             </div>
+
+            <p className="hidden max-w-xs truncate text-[11px] text-[#B8AEA2] sm:block" title={hud.objectiveText}>
+              {hud.objectiveText}
+            </p>
           </div>
 
           {/* Top-Right: Live Minimap + Talk (desktop), Audio & Pause Controls */}
@@ -464,21 +474,39 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <p>1 / 2 / 3 — Select Inventory Slot · G — Drop Item</p>
             </div>
 
-            <div className="mt-6 flex items-center gap-3">
+            <div className="mt-6 flex flex-col gap-2.5">
               <button
                 type="button"
                 onClick={onResume}
-                className="flex-1 rounded-lg bg-red-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-600 cursor-pointer"
+                className="w-full rounded-lg bg-red-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-600 cursor-pointer"
               >
                 Resume
               </button>
-              <button
-                type="button"
-                onClick={onQuitToMenu}
-                className="rounded-lg border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-medium text-[#EAE2D6] hover:bg-white/10 cursor-pointer"
-              >
-                Main Menu
-              </button>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-[#EAE2D6] hover:border-amber-500/40 cursor-pointer whitespace-nowrap"
+                >
+                  <Settings className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Settings</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onRestart}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-[#EAE2D6] hover:border-white/30 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Restart</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onQuitToMenu}
+                  className="rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-[#EAE2D6] hover:bg-white/10 cursor-pointer whitespace-nowrap"
+                >
+                  Menu
+                </button>
+              </div>
             </div>
           </div>
         </div>

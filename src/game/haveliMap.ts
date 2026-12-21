@@ -37,6 +37,7 @@ export interface DoorObject {
   sealed?: boolean;
   label: string;
   closedCollider: AABB;
+  padlockMesh?: THREE.Mesh;
 }
 
 export interface CollectibleObject {
@@ -71,6 +72,10 @@ export interface HaveliWorld {
   havanKund: HavanKundRig;
   havanInteractMesh: THREE.Mesh;
   diyaFlames: { flame: THREE.Mesh; light: THREE.PointLight | null; phase: number }[];
+  curtains: { mesh: THREE.Mesh; phase: number }[];
+  hangingBells: { pivot: THREE.Group; phase: number }[];
+  dustPoints: THREE.Points;
+  emberPoints: THREE.Points;
   waypoints: WaypointNode[];
   rooms: RoomInfo[];
   getMapDoors: () => MapDoorInfo[];
@@ -146,6 +151,8 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
   const collectibles: CollectibleObject[] = [];
   const notes: NoteObject[] = [];
   const diyaFlames: { flame: THREE.Mesh; light: THREE.PointLight | null; phase: number }[] = [];
+  const curtains: { mesh: THREE.Mesh; phase: number }[] = [];
+  const hangingBells: { pivot: THREE.Group; phase: number }[] = [];
 
   const WALL_H = 4.2;
   const WALL_T = 0.42;
@@ -380,14 +387,15 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
       pivot.add(handle);
     });
 
+    let padlockMesh: THREE.Mesh | undefined;
     if (doorConfig.lockedBy) {
-      const padlock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 0.18), brassMat);
+      padlockMesh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 0.18), brassMat);
       if (axis === 'z') {
-        padlock.position.set(leafW - 0.18, 1.0, 0);
+        padlockMesh.position.set(leafW - 0.18, 1.0, 0);
       } else {
-        padlock.position.set(0, 1.0, leafW - 0.18);
+        padlockMesh.position.set(0, 1.0, leafW - 0.18);
       }
-      pivot.add(padlock);
+      pivot.add(padlockMesh);
     }
 
     leaf.userData = { interactType: 'door', doorId: doorConfig.id };
@@ -430,6 +438,7 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
       lockedBy: doorConfig.lockedBy,
       label: doorConfig.label,
       closedCollider,
+      padlockMesh,
     });
   };
 
@@ -718,18 +727,133 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
     colliders.push({ minX: px - 0.43, maxX: px + 0.43, minY: 0, maxY: WALL_H, minZ: pz - 0.43, maxZ: pz + 0.43 });
   });
 
-  // Hanging Brass Bells
+  // Swaying Hanging Brass Bells
   [
     [-2.2, -2.2],
     [2.2, 2.2],
-  ].forEach(([bx, bz]) => {
+  ].forEach(([bx, bz], i) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(bx, 4.12, bz);
     const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.35, 6), brassMat);
-    chain.position.set(bx, 3.45, bz);
-    root.add(chain);
+    chain.position.set(0, -0.675, 0);
+    pivot.add(chain);
     const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.15, 0.24, 14), brassMat);
-    bell.position.set(bx, 2.75, bz);
-    root.add(bell);
+    bell.position.set(0, -1.38, 0);
+    pivot.add(bell);
+    const clapper = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), brassMat);
+    clapper.position.set(0, -1.5, 0);
+    pivot.add(clapper);
+    root.add(pivot);
+    hangingBells.push({ pivot, phase: i * 1.9 });
   });
+
+  // Hanging Deep Crimson Curtains (sway eerily in night drafts)
+  const curtainMat = new THREE.MeshStandardMaterial({
+    color: 0x4b1216,
+    roughness: 0.88,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  const addCurtain = (floor: FloorLevel, x: number, z: number, rotY: number, phase: number) => {
+    const fy = floor * FLOOR_HEIGHT;
+    const geo = new THREE.PlaneGeometry(0.95, 2.6, 5, 8);
+    // Pivot from top hem so curtain swings naturally
+    geo.translate(0, -1.3, 0);
+    const posAttr = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < posAttr.count; i++) {
+      const px = posAttr.getX(i);
+      const py = posAttr.getY(i);
+      const drape = Math.sin(px * 10.5) * 0.055 * (Math.abs(py) / 2.6);
+      posAttr.setZ(i, drape);
+    }
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, curtainMat);
+    mesh.position.set(x, fy + 2.75, z);
+    mesh.rotation.y = rotY;
+    root.add(mesh);
+    curtains.push({ mesh, phase });
+  };
+  addCurtain(0, -1.35, -5.65, 0, 0.2);
+  addCurtain(0, 1.35, -5.65, 0, 1.4);
+  addCurtain(0, -5.65, -1.35, Math.PI / 2, 2.3);
+  addCurtain(0, -5.65, 1.35, Math.PI / 2, 3.1);
+  addCurtain(0, -1.35, 5.65, 0, 4.0);
+  addCurtain(0, 1.35, 5.65, 0, 4.9);
+  addCurtain(1, -1.35, 5.65, 0, 0.7);
+  addCurtain(1, 1.35, 5.65, 0, 2.1);
+
+  // Subtle Volumetric Moonlight Shaft over Central Aangan Havan Kund
+  const moonShaftGeo = new THREE.ConeGeometry(3.4, 4.6, 20, 1, true);
+  const moonShaftMat = new THREE.MeshBasicMaterial({
+    color: 0x6b82b8,
+    transparent: true,
+    opacity: 0.045,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const moonShaft = new THREE.Mesh(moonShaftGeo, moonShaftMat);
+  moonShaft.position.set(0, 2.3, 0);
+  root.add(moonShaft);
+
+  // Atmospheric Dust Motes & Rising Havan Embers (procedural soft glow sprite)
+  const spriteCanvas = document.createElement('canvas');
+  spriteCanvas.width = 32;
+  spriteCanvas.height = 32;
+  const sctx = spriteCanvas.getContext('2d')!;
+  const sgrad = sctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  sgrad.addColorStop(0, 'rgba(255,255,255,1)');
+  sgrad.addColorStop(0.35, 'rgba(255,244,220,0.6)');
+  sgrad.addColorStop(1, 'rgba(255,244,220,0)');
+  sctx.fillStyle = sgrad;
+  sctx.fillRect(0, 0, 32, 32);
+  const particleTex = new THREE.CanvasTexture(spriteCanvas);
+
+  const dustCount = 260;
+  const dustPos = new Float32Array(dustCount * 3);
+  for (let i = 0; i < dustCount; i++) {
+    const fl = i % 5 === 0 ? 1 : i % 5 === 1 ? -1 : 0;
+    const range = fl === 0 ? 16.5 : 10.5;
+    dustPos[i * 3] = (Math.random() - 0.5) * 2 * range;
+    dustPos[i * 3 + 1] = fl * FLOOR_HEIGHT + 0.35 + Math.random() * 3.5;
+    dustPos[i * 3 + 2] = (Math.random() - 0.5) * 2 * range;
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+  const dustMat = new THREE.PointsMaterial({
+    color: 0xd8c8b4,
+    size: 0.085,
+    map: particleTex,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const dustPoints = new THREE.Points(dustGeo, dustMat);
+  root.add(dustPoints);
+
+  const emberCount = 55;
+  const emberPos = new Float32Array(emberCount * 3);
+  for (let i = 0; i < emberCount; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * 0.72;
+    emberPos[i * 3] = Math.cos(a) * r;
+    emberPos[i * 3 + 1] = 0.45 + Math.random() * 2.8;
+    emberPos[i * 3 + 2] = Math.sin(a) * r;
+  }
+  const emberGeo = new THREE.BufferGeometry();
+  emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
+  const emberMat = new THREE.PointsMaterial({
+    color: 0xff8c3a,
+    size: 0.11,
+    map: particleTex,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const emberPoints = new THREE.Points(emberGeo, emberMat);
+  root.add(emberPoints);
 
   // Portraits
   const portraitMat = new THREE.MeshStandardMaterial({ map: textures.portraitMap, roughness: 0.65 });
@@ -1004,6 +1128,10 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
     havanKund,
     havanInteractMesh,
     diyaFlames,
+    curtains,
+    hangingBells,
+    dustPoints,
+    emberPoints,
     waypoints,
     rooms: HAVELI_ROOMS,
     getMapDoors,

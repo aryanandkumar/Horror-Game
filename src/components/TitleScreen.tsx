@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Flame, KeyRound, EyeOff, Volume2, VolumeX } from 'lucide-react';
+import { Flame, KeyRound, EyeOff, Settings, Volume2, VolumeX } from 'lucide-react';
 import { Difficulty } from '../game/types';
 
 interface TitleScreenProps {
@@ -8,6 +8,7 @@ interface TitleScreenProps {
   onStart: () => void;
   muted: boolean;
   onToggleMute: () => void;
+  onOpenSettings: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -16,6 +17,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onStart,
   muted,
   onToggleMute,
+  onOpenSettings,
 }) => {
   const [imgError, setImgError] = useState(false);
 
@@ -44,16 +46,27 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div className="absolute inset-0 bg-gradient-to-t from-[#080709] via-transparent to-[#080709]/60" />
       </div>
 
-      {/* Mute Button Top Right */}
-      <button
-        type="button"
-        onClick={onToggleMute}
-        aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-        className="absolute top-4 right-4 z-20 flex items-center gap-2 rounded-lg border border-white/15 bg-[#120f12]/90 px-3 py-2 text-xs font-medium text-[#EAE2D6] transition-colors hover:border-amber-500/40 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer sm:top-6 sm:right-6 sm:px-4 sm:text-sm"
-      >
-        {muted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4 text-amber-400" />}
-        <span className="hidden sm:inline">{muted ? 'Audio Muted' : 'Audio On'}</span>
-      </button>
+      {/* Top-Right Utility Actions: Settings & Mute */}
+      <div className="absolute top-4 right-4 z-20 flex items-center gap-2 sm:top-6 sm:right-6">
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          aria-label="Open settings"
+          className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#120f12]/90 px-3 py-2 text-xs font-medium text-[#EAE2D6] transition-colors hover:border-amber-500/40 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer sm:px-4 sm:text-sm"
+        >
+          <Settings className="h-4 w-4 text-amber-400" />
+          <span className="hidden sm:inline">Settings</span>
+        </button>
+        <button
+          type="button"
+          onClick={onToggleMute}
+          aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+          className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#120f12]/90 px-3 py-2 text-xs font-medium text-[#EAE2D6] transition-colors hover:border-amber-500/40 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer sm:px-4 sm:text-sm"
+        >
+          {muted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4 text-amber-400" />}
+          <span className="hidden sm:inline">{muted ? 'Audio Muted' : 'Audio On'}</span>
+        </button>
+      </div>
 
       {/* Main Left Editorial Column */}
       <div className="relative z-10 flex h-full w-full max-w-2xl flex-col justify-start overflow-y-auto px-5 py-16 sm:justify-center sm:px-14 sm:py-12 lg:px-20">

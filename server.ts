@@ -150,6 +150,19 @@ async function startServer() {
     }
   });
 
+  app.get('/api/voice', (_req, res) => {
+    res.json({
+      ok: true,
+      configured: Boolean(process.env.GEMINI_API_KEY),
+      cachedLines: voiceCache.size,
+      rateLimited: Date.now() < rateLimitedUntil,
+    });
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found' });
+  });
+
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },

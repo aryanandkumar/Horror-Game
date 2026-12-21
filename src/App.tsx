@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { EndScreens } from './components/EndScreens';
 import { GameHUD } from './components/GameHUD';
+import { LoadingScreen } from './components/LoadingScreen';
+import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { ManjulikaEngine } from './game/ManjulikaEngine';
-import { Difficulty, HudSnapshot } from './game/types';
+import { DEFAULT_GAME_SETTINGS, Difficulty, GameSettings, HudSnapshot } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
-  phase: 'menu',
+  phase: 'loading',
+  loadingLabel: 'Preparing Rajgarh Haveli...',
   prana: 3,
   maxPrana: 3,
   stamina: 100,
@@ -16,6 +19,7 @@ const INITIAL_HUD: HudSnapshot = {
   currentFloor: 0,
   currentRoomName: 'Central Aangan',
   currentRoomSubtitle: 'Sacred Havan Courtyard',
+  objectiveText: 'Find keys & gather 4 Sacred Relics across all 3 floors',
   playerX: 0,
   playerZ: 4.4,
   playerYaw: 0,
@@ -34,6 +38,8 @@ const INITIAL_HUD: HudSnapshot = {
   elapsedSeconds: 0,
   timesHidden: 0,
   muted: false,
+  voiceStatus: 'ready',
+  settings: { ...DEFAULT_GAME_SETTINGS },
   difficulty: 'normal',
 };
 
@@ -43,7 +49,18 @@ export function App() {
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+
+  const canFullscreen =
+    typeof document !== 'undefined' && Boolean(document.documentElement.requestFullscreen);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -65,6 +82,7 @@ export function App() {
   }, []);
 
   const handleStart = useCallback(() => {
+    setSettingsOpen(false);
     engineRef.current?.startNewGame(difficulty);
   }, [difficulty]);
 
@@ -88,6 +106,19 @@ export function App() {
     engineRef.current?.dropSelectedItem();
   }, []);
 
+  const handleUpdateSettings = useCallback((partial: Partial<GameSettings>) => {
+    engineRef.current?.updateSettings(partial);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (!canFullscreen) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+  }, [canFullscreen]);
+
   if (webglError) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center bg-[#080709] p-8 text-center text-[#EAE2D6]">
@@ -102,6 +133,8 @@ export function App() {
       {/* Dedicated isolated WebGL mount container */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
+      {hud.phase === 'loading' && <LoadingScreen label={hud.loadingLabel} />}
+
       {hud.phase === 'menu' && (
         <TitleScreen
           difficulty={difficulty}
@@ -109,6 +142,7 @@ export function App() {
           onStart={handleStart}
           muted={hud.muted}
           onToggleMute={() => engineRef.current?.toggleMute()}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
 
@@ -131,6 +165,8 @@ export function App() {
           onTouchSprint={handleTouchSprint}
           onToggleFlashlight={handleToggleFlashlight}
           onDropItem={handleDropItem}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onRestart={handleStart}
         />
       )}
 
@@ -138,6 +174,16 @@ export function App() {
         hud={hud}
         onPlayAgain={() => engineRef.current?.startNewGame(difficulty)}
         onMainMenu={() => engineRef.current?.returnToMenu()}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        settings={hud.settings}
+        isFullscreen={isFullscreen}
+        canFullscreen={canFullscreen}
+        onUpdateSettings={handleUpdateSettings}
+        onToggleFullscreen={handleToggleFullscreen}
+        onClose={() => setSettingsOpen(false)}
       />
     </div>
   );

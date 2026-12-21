@@ -1,4 +1,5 @@
 export type GamePhase =
+  | 'loading'
   | 'menu'
   | 'playing'
   | 'paused'
@@ -9,6 +10,26 @@ export type GamePhase =
 export type Difficulty = 'normal' | 'nightmare';
 
 export type FloorLevel = -1 | 0 | 1;
+
+export type GraphicsQuality = 'balanced' | 'high';
+
+export interface GameSettings {
+  musicVolume: number;
+  voiceVolume: number;
+  sfxVolume: number;
+  muted: boolean;
+  mouseSensitivity: number;
+  quality: GraphicsQuality;
+}
+
+export const DEFAULT_GAME_SETTINGS: GameSettings = {
+  musicVolume: 0.72,
+  voiceVolume: 1.0,
+  sfxVolume: 0.85,
+  muted: false,
+  mouseSensitivity: 1.0,
+  quality: 'high',
+};
 
 export type ItemId =
   | 'chamber_key'
@@ -137,6 +158,7 @@ export type PlayerPromptTopic = 'where' | 'story' | 'leave' | 'forgive';
 
 export interface HudSnapshot {
   phase: GamePhase;
+  loadingLabel: string;
   prana: number;
   maxPrana: number;
   stamina: number;
@@ -146,6 +168,7 @@ export interface HudSnapshot {
   currentFloor: FloorLevel;
   currentRoomName: string;
   currentRoomSubtitle: string;
+  objectiveText: string;
   playerX: number;
   playerZ: number;
   playerYaw: number;
@@ -164,5 +187,7 @@ export interface HudSnapshot {
   elapsedSeconds: number;
   timesHidden: number;
   muted: boolean;
+  voiceStatus: 'ready' | 'fallback' | 'loading' | 'unavailable';
+  settings: GameSettings;
   difficulty: Difficulty;
 }
