@@ -16,7 +16,9 @@ import {
   AlmirahRig,
   createCollectibleModel,
   createManjulikaModel,
+  createPlayerCharacter,
   ManjulikaRig,
+  PlayerRig,
 } from './models';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
 import {
@@ -30,9 +32,31 @@ import {
   ItemId,
   LoreNote,
   PlayerPromptTopic,
+  SaveSummary,
 } from './types';
 
 const SETTINGS_STORAGE_KEY = 'manjulika_settings_v1';
+const CHECKPOINT_STORAGE_KEY = 'manjulika_save_v1';
+
+interface CheckpointData {
+  difficulty: Difficulty;
+  prana: number;
+  maxPrana: number;
+  playerX: number;
+  playerY: number;
+  playerZ: number;
+  yaw: number;
+  pitch: number;
+  flashlightOn: boolean;
+  inventory: (ItemId | null)[];
+  selectedSlot: number;
+  placedRelics: ItemId[];
+  unlockedDoorIds: string[];
+  collectedItemIds: ItemId[];
+  elapsedSeconds: number;
+  timesHidden: number;
+  savedAt: number;
+}
 
 function loadSavedSettings(): GameSettings {
   try {
@@ -40,6 +64,10 @@ function loadSavedSettings(): GameSettings {
     if (!raw) return { ...DEFAULT_GAME_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
     return {
+      masterVolume:
+        typeof parsed.masterVolume === 'number'
+          ? THREE.MathUtils.clamp(parsed.masterVolume, 0, 1)
+          : DEFAULT_GAME_SETTINGS.masterVolume,
       musicVolume:
         typeof parsed.musicVolume === 'number'
           ? THREE.MathUtils.clamp(parsed.musicVolume, 0, 1)
@@ -72,10 +100,90 @@ function saveSettings(settings: GameSettings): void {
   }
 }
 
+function loadCheckpointData(): CheckpointData | null {
+  try {
+    const raw = window.localStorage.getItem(CHECKPOINT_STORAGE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as Partial<CheckpointData>;
+    if (
+      typeof data.playerX !== 'number' ||
+      typeof data.playerY !== 'number' ||
+      typeof data.playerZ !== 'number' ||
+      !Array.isArray(data.inventory) ||
+      !Array.isArray(data.placedRelics)
+    ) {
+      return null;
+    }
+    return {
+      difficulty: data.difficulty === 'nightmare' ? 'nightmare' : 'normal',
+      prana: typeof data.prana === 'number' ? Math.max(1, data.prana) : 3,
+      maxPrana: typeof data.maxPrana === 'number' ? Math.max(2, data.maxPrana) : 3,
+      playerX: data.playerX,
+      playerY: data.playerY,
+      playerZ: data.playerZ,
+      yaw: typeof data.yaw === 'number' ? data.yaw : 0,
+      pitch: typeof data.pitch === 'number' ? THREE.MathUtils.clamp(data.pitch, -1.35, 1.35) : 0,
+      flashlightOn: typeof data.flashlightOn === 'boolean' ? data.flashlightOn : true,
+      inventory: [
+        (data.inventory[0] as ItemId | null) ?? null,
+        (data.inventory[1] as ItemId | null) ?? null,
+        (data.inventory[2] as ItemId | null) ?? null,
+      ],
+      selectedSlot: typeof data.selectedSlot === 'number' ? THREE.MathUtils.clamp(data.selectedSlot, 0, 2) : 0,
+      placedRelics: data.placedRelics as ItemId[],
+      unlockedDoorIds: Array.isArray(data.unlockedDoorIds) ? data.unlockedDoorIds : [],
+      collectedItemIds: Array.isArray(data.collectedItemIds) ? (data.collectedItemIds as ItemId[]) : [],
+      elapsedSeconds: typeof data.elapsedSeconds === 'number' ? Math.max(0, data.elapsedSeconds) : 0,
+      timesHidden: typeof data.timesHidden === 'number' ? Math.max(0, data.timesHidden) : 0,
+      savedAt: typeof data.savedAt === 'number' ? data.savedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function summarizeCheckpoint(data: CheckpointData | null): SaveSummary | null {
+  if (!data) return null;
+  const floor = getFloorFromY(data.playerY - PLAYER_EYE_Y);
+  const room = getRoomAt(data.playerX, data.playerZ, floor);
+  return {
+    difficulty: data.difficulty,
+    floor,
+    roomName: room.name,
+    placedRelicsCount: data.placedRelics.length,
+    elapsedSeconds: data.elapsedSeconds,
+    savedAt: data.savedAt,
+  };
+}
+
+function writeCheckpointData(data: CheckpointData): void {
+  try {
+    window.localStorage.setItem(CHECKPOINT_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function clearCheckpointData(): void {
+  try {
+    window.localStorage.removeItem(CHECKPOINT_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 const PLAYER_EYE_Y = 1.68;
 const PLAYER_RADIUS = 0.38;
 const WALK_SPEED = 3.25;
 const SPRINT_SPEED = 5.35;
+const GRAVITY = 18.5;
+const CAMERA_MIN_DIST = 1.45;
+const CAMERA_MAX_DIST = 3.85;
+const CAMERA_PRESETS: Record<'close' | 'normal' | 'wide', number> = {
+  close: 1.85,
+  normal: 2.55,
+  wide: 3.45,
+};
 
 // Pre-allocated math helpers (zero GC inside frame loop)
 const _v1 = new THREE.Vector3();
@@ -84,6 +192,13 @@ const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _camPivot = new THREE.Vector3();
+const _shoulderPivot = new THREE.Vector3();
+const _camDesired = new THREE.Vector3();
+const _torchPos = new THREE.Vector3();
+const _torchAim = new THREE.Vector3();
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -113,8 +228,12 @@ export class ManjulikaEngine {
 
   private world!: HaveliWorld;
   private manjulika!: ManjulikaRig;
+  private playerRig!: PlayerRig;
   private flashlight!: THREE.SpotLight;
+  private flashlightBounce!: THREE.PointLight;
   private flashlightTarget!: THREE.Object3D;
+  private flashlightSwayX = 0;
+  private flashlightSwayY = 0;
   private moonFill!: THREE.HemisphereLight;
   private occluderMeshes: THREE.Object3D[] = [];
   private interactableMeshes: THREE.Object3D[] = [];
@@ -126,6 +245,8 @@ export class ManjulikaEngine {
   // Game State
   private phase: GamePhase = 'loading';
   private loadingLabel = 'Preparing Rajgarh Haveli...';
+  private loadingProgress = 12;
+  private saveSummary: SaveSummary | null = null;
   private difficulty: Difficulty = 'normal';
   private settings: GameSettings = { ...DEFAULT_GAME_SETTINGS };
   private prana = 3;
@@ -153,14 +274,24 @@ export class ManjulikaEngine {
   private jumpscareTimer = 0;
   private victoryTimer = 0;
 
-  // Player kinematics
+  // Player kinematics & third-person camera state
   private playerPos = new THREE.Vector3(0, PLAYER_EYE_Y, 4.4);
   private playerVelX = 0;
+  private playerVelY = 0;
   private playerVelZ = 0;
+  private bodyYaw = 0;
+  private walkCycle = 0;
+  private lastStrideSign = 1;
   private bobAmp = 0;
   private yaw = 0;
-  private pitch = 0;
+  private pitch = -0.06;
   private headBobPhase = 0;
+  private cameraPreset: 'close' | 'normal' | 'wide' = 'normal';
+  private targetCamDist = CAMERA_PRESETS.normal;
+  private currentCamDist = CAMERA_PRESETS.normal;
+  private smoothPivot = new THREE.Vector3(0, 1.48, 4.4);
+  private smoothCamPos = new THREE.Vector3(0.4, 2.0, 6.9);
+  private camInitialized = false;
   private isPointerLocked = false;
   private isDraggingLook = false;
   private lastPointerX = 0;
@@ -195,8 +326,10 @@ export class ManjulikaEngine {
       typeof window !== 'undefined' &&
       (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
     this.settings = loadSavedSettings();
+    this.saveSummary = summarizeCheckpoint(loadCheckpointData());
     this.audio = new HorrorAudioEngine();
     this.audio.setVolumes({
+      master: this.settings.masterVolume,
       music: this.settings.musicVolume,
       voice: this.settings.voiceVolume,
       sfx: this.settings.sfxVolume,
@@ -210,7 +343,7 @@ export class ManjulikaEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.2;
+    this.renderer.toneMappingExposure = 1.22;
     this.applyQualitySettings(this.settings.quality);
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
@@ -236,6 +369,8 @@ export class ManjulikaEngine {
     this.scene.add(this.camera);
 
     // Textures & Warm/Cool Cinematic Lighting Rig
+    this.loadingLabel = 'Crafting stone & carved teak surfaces...';
+    this.loadingProgress = 32;
     this.textures = createProceduralTextures(this.renderer);
     this.moonFill = new THREE.HemisphereLight(0x415075, 0x1c120d, 0.56);
     this.scene.add(this.moonFill);
@@ -244,26 +379,35 @@ export class ManjulikaEngine {
     moonKey.position.set(-4, 14, 6);
     this.scene.add(moonKey);
 
-    // Player Flashlight / Brass Torch
-    this.flashlight = new THREE.SpotLight(0xffe4b8, 4.4, 22, Math.PI / 5.0, 0.55, 1.35);
+    // Player Flashlight / Brass Torch + Soft Bounce Fill (world-space so it emits from 3D character's torch!)
+    this.flashlight = new THREE.SpotLight(0xffe4b8, 5.2, 24, Math.PI / 4.8, 0.56, 1.25);
     this.flashlight.castShadow = !this.isSoftwareGl && this.settings.quality === 'high';
     this.flashlight.shadow.mapSize.width = 512;
     this.flashlight.shadow.mapSize.height = 512;
     this.flashlight.shadow.bias = -0.0008;
     this.flashlight.shadow.normalBias = 0.02;
     this.flashlightTarget = new THREE.Object3D();
-    this.flashlightTarget.position.set(0, 0, -1);
-    this.camera.add(this.flashlight);
-    this.camera.add(this.flashlightTarget);
+    this.flashlightTarget.position.set(0, 1.4, -2);
+    this.flashlightBounce = new THREE.PointLight(0xffdfb0, 0.85, 5.6, 1.9);
+    this.flashlightBounce.position.set(0, 1.4, 4.0);
+    this.scene.add(this.flashlight);
+    this.scene.add(this.flashlightTarget);
+    this.scene.add(this.flashlightBounce);
     this.flashlight.target = this.flashlightTarget;
 
     // Build initial world
+    this.loadingLabel = 'Constructing Rajgarh Haveli...';
+    this.loadingProgress = 68;
     this.rebuildWorld();
+    this.applyQualitySettings(this.settings.quality);
 
+    this.loadingLabel = 'Lighting diyas and sacred havan...';
+    this.loadingProgress = 90;
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
 
+    this.loadingProgress = 100;
     this.bindEvents();
     this.phase = 'menu';
     this.emitHud(true);
@@ -296,6 +440,10 @@ export class ManjulikaEngine {
       this.scene.remove(this.manjulika.group);
       this.disposeObject3D(this.manjulika.group);
     }
+    if (this.playerRig) {
+      this.scene.remove(this.playerRig.group);
+      this.disposeObject3D(this.playerRig.group);
+    }
 
     this.world = buildHaveliWorld(this.textures);
     this.scene.add(this.world.root);
@@ -303,10 +451,20 @@ export class ManjulikaEngine {
     this.manjulika = createManjulikaModel(this.textures);
     this.scene.add(this.manjulika.group);
 
-    // Collect occluder meshes (walls + doors) & raycast interactables
+    this.playerRig = createPlayerCharacter(this.textures);
+    this.playerRig.group.position.set(
+      this.playerPos.x,
+      this.playerPos.y - PLAYER_EYE_Y,
+      this.playerPos.z
+    );
+    this.playerRig.group.rotation.y = this.bodyYaw;
+    this.scene.add(this.playerRig.group);
+
+    // Collect occluder meshes (solid walls, slabs, closed doors — excluding player & decals)
     this.occluderMeshes = [];
     this.world.root.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material instanceof THREE.MeshStandardMaterial) {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh && mesh.material instanceof THREE.MeshStandardMaterial) {
         this.occluderMeshes.push(obj);
       }
     });
@@ -326,10 +484,12 @@ export class ManjulikaEngine {
   }
 
   private applyQualitySettings(quality: GraphicsQuality): void {
+    const dustMat = this.world?.dustPoints.material as THREE.PointsMaterial | undefined;
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
       if (this.flashlight) this.flashlight.castShadow = false;
+      if (dustMat) dustMat.opacity = 0.35;
       return;
     }
     const maxRatio = quality === 'high' ? 2 : 1.25;
@@ -338,12 +498,16 @@ export class ManjulikaEngine {
     if (this.flashlight) {
       this.flashlight.castShadow = quality === 'high';
     }
+    if (dustMat) {
+      dustMat.opacity = quality === 'high' ? 0.58 : 0.34;
+    }
   }
 
   public updateSettings(partial: Partial<GameSettings>): void {
     this.settings = { ...this.settings, ...partial };
     saveSettings(this.settings);
     this.audio.setVolumes({
+      master: this.settings.masterVolume,
       music: this.settings.musicVolume,
       voice: this.settings.voiceVolume,
       sfx: this.settings.sfxVolume,
@@ -355,15 +519,62 @@ export class ManjulikaEngine {
     this.emitHud(true);
   }
 
+  private saveCheckpoint(): void {
+    if (!this.world) return;
+    if (this.phase === 'gameover' || this.phase === 'victory') return;
+    const unlockedDoorIds = this.world.doors
+      .filter((d) => !d.lockedBy && !d.sealed && (d.id === 'door_shayan' || d.id === 'door_sanctum' || d.id === 'door_base_kalajadu'))
+      .map((d) => d.id);
+    const collectedItemIds = this.world.collectibles
+      .filter((c) => c.collected)
+      .map((c) => c.itemId);
+
+    const data: CheckpointData = {
+      difficulty: this.difficulty,
+      prana: this.prana,
+      maxPrana: this.maxPrana,
+      playerX: this.playerPos.x,
+      playerY: this.playerPos.y,
+      playerZ: this.playerPos.z,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      flashlightOn: this.flashlightOn,
+      inventory: [...this.inventory],
+      selectedSlot: this.selectedSlot,
+      placedRelics: [...this.placedRelics],
+      unlockedDoorIds,
+      collectedItemIds,
+      elapsedSeconds: this.elapsedSeconds,
+      timesHidden: this.timesHidden,
+      savedAt: Date.now(),
+    };
+    writeCheckpointData(data);
+    this.saveSummary = summarizeCheckpoint(data);
+  }
+
+  public manualSaveCheckpoint(): void {
+    if (this.phase !== 'playing' && this.phase !== 'paused') return;
+    this.saveCheckpoint();
+    this.showToast('Checkpoint saved.', 2.2);
+    this.emitHud(true);
+  }
+
+  private clearCheckpoint(): void {
+    clearCheckpointData();
+    this.saveSummary = null;
+  }
+
   public startNewGame(difficulty: Difficulty): void {
     void this.audio.unlock();
     this.audio.resetForNewGame();
+    this.clearCheckpoint();
     this.difficulty = difficulty;
     this.prana = difficulty === 'nightmare' ? 2 : 3;
     this.maxPrana = this.prana;
     this.stamina = 100;
     this.flashlightOn = true;
     this.flashlight.intensity = 4.4;
+    if (this.flashlightBounce) this.flashlightBounce.intensity = 0.65;
     this.isHiding = false;
     this.currentAlmirah = null;
     this.sawPlayerHide = false;
@@ -380,19 +591,25 @@ export class ManjulikaEngine {
     this.victoryTimer = 0;
     this.dangerLevel = 0;
     this.playerVelX = 0;
+    this.playerVelY = 0;
     this.playerVelZ = 0;
     this.bobAmp = 0;
+    this.walkCycle = 0;
     this.touchMoveX = 0;
     this.touchMoveY = 0;
     this.touchSprint = false;
 
     this.playerPos.set(0, PLAYER_EYE_Y, 4.4);
     this.yaw = 0;
-    this.pitch = 0;
-    this.camera.fov = 68;
+    this.bodyYaw = 0;
+    this.pitch = -0.06;
+    this.currentCamDist = this.targetCamDist;
+    this.camInitialized = false;
+    this.camera.fov = 70;
     this.camera.updateProjectionMatrix();
 
     this.rebuildWorld();
+    this.applyQualitySettings(this.settings.quality);
 
     // Reset Manjulika far away in Bhandar Ghar / Natya
     this.aiState = 'patrol';
@@ -409,6 +626,114 @@ export class ManjulikaEngine {
     this.emitHud(true);
   }
 
+  public continueGame(): void {
+    const saved = loadCheckpointData();
+    if (!saved) {
+      this.startNewGame(this.difficulty);
+      return;
+    }
+
+    void this.audio.unlock();
+    this.audio.resetForNewGame();
+
+    this.difficulty = saved.difficulty;
+    this.prana = Math.min(saved.prana, saved.maxPrana);
+    this.maxPrana = saved.maxPrana;
+    this.stamina = 100;
+    this.flashlightOn = saved.flashlightOn;
+    this.flashlight.intensity = saved.flashlightOn ? 4.4 : 0;
+    if (this.flashlightBounce) this.flashlightBounce.intensity = saved.flashlightOn ? 0.65 : 0;
+    this.isHiding = false;
+    this.currentAlmirah = null;
+    this.sawPlayerHide = false;
+    this.inventory = [...saved.inventory];
+    this.selectedSlot = saved.selectedSlot;
+    this.placedRelics = [...saved.placedRelics];
+    this.activeNote = null;
+    this.mapOpen = false;
+    this.talkMenuOpen = false;
+    this.elapsedSeconds = saved.elapsedSeconds;
+    this.timesHidden = saved.timesHidden;
+    this.graceTimer = 2.5;
+    this.jumpscareTimer = 0;
+    this.victoryTimer = 0;
+    this.dangerLevel = 0;
+    this.playerVelX = 0;
+    this.playerVelY = 0;
+    this.playerVelZ = 0;
+    this.bobAmp = 0;
+    this.walkCycle = 0;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
+
+    this.playerPos.set(saved.playerX, saved.playerY, saved.playerZ);
+    this.yaw = saved.yaw;
+    this.bodyYaw = saved.yaw;
+    this.pitch = THREE.MathUtils.clamp(saved.pitch, -0.78, 0.92);
+    this.currentCamDist = this.targetCamDist;
+    this.camInitialized = false;
+    this.camera.fov = 70;
+    this.camera.updateProjectionMatrix();
+
+    this.rebuildWorld();
+    this.applyQualitySettings(this.settings.quality);
+
+    // Restore unlocked doors
+    for (const doorId of saved.unlockedDoorIds) {
+      const door = this.world.doors.find((d) => d.id === doorId);
+      if (door) {
+        door.lockedBy = null;
+        if (door.padlockMesh) door.padlockMesh.visible = false;
+      }
+    }
+
+    // Restore collected items
+    for (const itemId of saved.collectedItemIds) {
+      const col = this.world.collectibles.find((c) => c.itemId === itemId && !c.collected);
+      if (col) {
+        col.collected = true;
+        col.group.visible = false;
+        this.world.root.remove(col.interactMesh);
+      }
+    }
+    this.refreshInteractables();
+
+    // Restore offered relic meshes on Havan Kund corner pedestals
+    saved.placedRelics.forEach((relicId, slotIdx) => {
+      const ped = this.world.havanKund.pedestalMeshes[slotIdx];
+      if (ped) {
+        const displayMesh = createCollectibleModel(relicId, this.textures);
+        displayMesh.position.set(0, 0.6, 0);
+        displayMesh.scale.setScalar(0.85);
+        ped.add(displayMesh);
+      }
+    });
+
+    // Place Manjulika at a safe distant waypoint
+    this.aiState = 'patrol';
+    let bestWp = this.world.waypoints[8];
+    let bestDist = -1;
+    for (const wp of this.world.waypoints) {
+      const d = wp.pos.distanceToSquared(this.playerPos);
+      if (d > bestDist && !this.isWaypointDoorLocked(wp)) {
+        bestDist = d;
+        bestWp = wp;
+      }
+    }
+    this.currentWaypointId = bestWp.id;
+    this.targetWaypointId = bestWp.neighbors[0] ?? bestWp.id;
+    this.manjulikaPos.copy(bestWp.pos);
+    this.manjulika.group.position.copy(this.manjulikaPos);
+    this.manjulika.group.scale.set(1, 1, 1);
+    this.manjulika.group.visible = true;
+
+    this.phase = 'playing';
+    this.showToast(`Resumed at ${getRoomAt(this.playerPos.x, this.playerPos.z, getFloorFromY(this.playerPos.y - PLAYER_EYE_Y)).name}.`, 3.2);
+    this.requestPointerLockSafe();
+    this.emitHud(true);
+  }
+
   public resumeGame(): void {
     if (this.phase !== 'paused') return;
     void this.audio.unlock();
@@ -420,6 +745,7 @@ export class ManjulikaEngine {
 
   public pauseGame(): void {
     if (this.phase !== 'playing') return;
+    this.saveCheckpoint();
     this.phase = 'paused';
     this.audio.setPaused(true);
     this.mapOpen = false;
@@ -514,7 +840,7 @@ export class ManjulikaEngine {
 
   public talkToManjulika(topic: PlayerPromptTopic): void {
     if (this.phase !== 'playing') return;
-    this.audio.init();
+    void this.audio.unlock();
     this.talkMenuOpen = false;
     const dist = this.manjulikaPos.distanceTo(this.playerPos);
     const prox = THREE.MathUtils.clamp(1 - dist / 22, 0, 1);
@@ -607,6 +933,7 @@ export class ManjulikaEngine {
 
     const canvas = this.renderer.domElement;
     canvas.addEventListener('mousedown', this.onCanvasMouseDown);
+    canvas.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('mouseup', this.onMouseUp);
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     canvas.addEventListener('webglcontextrestored', this.onContextRestored);
@@ -621,9 +948,40 @@ export class ManjulikaEngine {
 
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('mousedown', this.onCanvasMouseDown);
+    canvas.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('mouseup', this.onMouseUp);
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
     canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+  }
+
+  private onWheel = (e: WheelEvent) => {
+    if (this.phase !== 'playing' || this.isHiding || this.activeNote || this.mapOpen || this.talkMenuOpen) {
+      return;
+    }
+    this.targetCamDist = THREE.MathUtils.clamp(
+      this.targetCamDist + e.deltaY * 0.0022,
+      CAMERA_MIN_DIST,
+      CAMERA_MAX_DIST
+    );
+  };
+
+  public cycleCameraPreset(): void {
+    if (this.phase !== 'playing') return;
+    if (this.cameraPreset === 'normal') {
+      this.cameraPreset = 'close';
+    } else if (this.cameraPreset === 'close') {
+      this.cameraPreset = 'wide';
+    } else {
+      this.cameraPreset = 'normal';
+    }
+    this.targetCamDist = CAMERA_PRESETS[this.cameraPreset];
+    const label =
+      this.cameraPreset === 'close'
+        ? 'Camera: Close Shoulder'
+        : this.cameraPreset === 'wide'
+          ? 'Camera: Wide Third-Person'
+          : 'Camera: Standard Third-Person';
+    this.showToast(label, 1.8);
   }
 
   private onContextLost = (e: Event) => {
@@ -649,7 +1007,7 @@ export class ManjulikaEngine {
 
   private onCanvasMouseDown = (e: MouseEvent) => {
     if (this.phase !== 'playing' || this.activeNote || this.mapOpen || this.talkMenuOpen) return;
-    this.audio.init();
+    void this.audio.unlock();
     if (!this.isPointerLocked) {
       this.requestPointerLockSafe();
       this.isDraggingLook = true;
@@ -693,7 +1051,7 @@ export class ManjulikaEngine {
       this.yaw = base + clamped;
       this.pitch = THREE.MathUtils.clamp(this.pitch, -0.45, 0.45);
     } else {
-      this.pitch = THREE.MathUtils.clamp(this.pitch, -1.35, 1.35);
+      this.pitch = THREE.MathUtils.clamp(this.pitch, -0.78, 0.92);
     }
   };
 
@@ -745,6 +1103,8 @@ export class ManjulikaEngine {
 
     if (e.code === 'KeyF') {
       this.toggleFlashlight();
+    } else if (e.code === 'KeyC') {
+      this.cycleCameraPreset();
     } else if (e.code === 'KeyE') {
       this.triggerInteract();
     } else if (e.code === 'KeyG') {
@@ -777,7 +1137,16 @@ export class ManjulikaEngine {
     const dropPos = this.playerPos.clone();
     dropPos.y = this.playerPos.y - PLAYER_EYE_Y + 0.08;
     _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    dropPos.addScaledVector(_forward, 0.75);
+    // Step forward safely against walls so dropped items never clip outside a room
+    let safeDist = 0;
+    for (let d = 0.15; d <= 0.78; d += 0.12) {
+      const tx = this.playerPos.x + _forward.x * d;
+      const tz = this.playerPos.z + _forward.z * d;
+      if (this.collidesAt(tx, tz, 0.22)) break;
+      safeDist = d;
+    }
+    dropPos.x = this.playerPos.x + _forward.x * safeDist;
+    dropPos.z = this.playerPos.z + _forward.z * safeDist;
 
     const model = createCollectibleModel(itemId, this.textures);
     model.position.copy(dropPos);
@@ -859,12 +1228,13 @@ export class ManjulikaEngine {
         door.lockedBy = null;
         if (door.padlockMesh) door.padlockMesh.visible = false;
         door.isOpen = true;
-        door.targetAngle = Math.PI / 2.1;
-        this.audio.playPickup(false);
+        door.targetAngle = door.swingDir * (Math.PI / 2.1);
+        this.audio.playUnlockChime();
         this.audio.playDoorCreak();
         this.showToast(`Unlocked ${door.label} (${keyName} used)`, 3.2);
         const line = this.audio.speakManjulika('door_unlocked', 0.85, true);
         this.showVoiceSubtitle(line, 4.4);
+        this.saveCheckpoint();
         this.emitHud(true);
       } else {
         this.audio.playLockedRattle();
@@ -886,8 +1256,12 @@ export class ManjulikaEngine {
     }
 
     door.isOpen = !door.isOpen;
-    door.targetAngle = door.isOpen ? Math.PI / 2.1 : 0;
-    this.audio.playDoorCreak();
+    door.targetAngle = door.isOpen ? door.swingDir * (Math.PI / 2.1) : 0;
+    if (door.isOpen) {
+      this.audio.playDoorCreak();
+    } else {
+      this.audio.playDoorClose();
+    }
   }
 
   private enterAlmirah(alm: AlmirahRig): void {
@@ -934,12 +1308,14 @@ export class ManjulikaEngine {
       const line = this.audio.speakManjulika('relic_taken', 0.8, true);
       this.showVoiceSubtitle(line, 4.2);
     }
+    this.saveCheckpoint();
     this.emitHud(true);
   }
 
   private interactWithHavan(): void {
     if (this.placedRelics.length >= 4) {
       // Final Exorcism Ignition!
+      this.clearCheckpoint();
       this.audio.playTempleBell();
       this.audio.playExorcismVictory();
       const line = this.audio.speakManjulika('exorcism', 1.0, true);
@@ -994,6 +1370,7 @@ export class ManjulikaEngine {
         3.0
       );
     }
+    this.saveCheckpoint();
     this.emitHud(true);
   }
 
@@ -1018,16 +1395,37 @@ export class ManjulikaEngine {
       this.updatePlayer(dt, elapsed);
       this.updateInteractionRaycast();
       this.updateManjulikaAI(dt, elapsed);
-      this.audio.updateAmbience(elapsed, this.dangerLevel);
+      const currFloor = getFloorFromY(this.playerPos.y - PLAYER_EYE_Y);
+      this.audio.updateAmbience(elapsed, this.dangerLevel, currFloor);
     } else if (this.phase === 'jumpscare') {
       this.updateJumpscare(dt, elapsed);
     } else if (this.phase === 'victory') {
       this.updateVictory(dt, elapsed);
     } else if (this.phase === 'menu') {
-      // Gentle atmospheric flyover around the Havan Kund
+      // Gentle atmospheric flyover showcasing both the Havan Kund and the playable character
+      if (this.playerRig) {
+        this.playerRig.group.visible = true;
+        this.playerRig.group.position.set(0.9, 0, 3.1);
+        this.playerRig.group.rotation.y = 0.25;
+        this.playerRig.torso.rotation.x = 0;
+        this.playerRig.torso.rotation.y = Math.sin(elapsed * 0.65) * 0.04;
+        this.playerRig.rightArm.rotation.x = 0.65;
+        this.playerRig.rightForearm.rotation.x = 0.45;
+        this.playerRig.leftArm.rotation.x = -0.05 + Math.sin(elapsed * 1.1) * 0.03;
+        this.playerRig.leftLeg.rotation.x = 0;
+        this.playerRig.rightLeg.rotation.x = 0;
+        this.playerRig.leftKnee.rotation.x = 0;
+        this.playerRig.rightKnee.rotation.x = 0;
+        this.playerRig.torchLensNode.getWorldPosition(_torchPos);
+        this.flashlight.position.copy(_torchPos);
+        this.flashlightTarget.position.set(0, 1.0, 0);
+        this.flashlight.intensity = 3.8;
+        this.flashlightBounce.position.set(0.75, 1.35, 2.75);
+        this.flashlightBounce.intensity = 0.65;
+      }
       const angle = elapsed * 0.14;
-      this.camera.position.set(Math.sin(angle) * 4.5, 2.1, Math.cos(angle) * 4.5);
-      this.camera.lookAt(0, 0.85, 0);
+      this.camera.position.set(Math.sin(angle) * 4.9, 2.15, Math.cos(angle) * 4.9);
+      this.camera.lookAt(0.2, 1.05, 0.8);
     }
 
     this.updateWorldAnimations(dt, elapsed);
@@ -1067,6 +1465,53 @@ export class ManjulikaEngine {
     this.frameId = window.setTimeout(poll, 5);
   }
 
+  private computeSafeCameraBoom(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): number {
+    this.raycaster.set(origin, dir);
+    this.raycaster.far = maxDist + 0.25;
+    const hits = this.raycaster.intersectObjects(this.occluderMeshes, false);
+
+    let safe = maxDist;
+    for (const h of hits) {
+      // Skip open door leaves so camera glides smoothly through open doorways
+      if (h.object.userData?.interactType === 'door') {
+        const door = this.world.doors.find((d) => d.id === h.object.userData.doorId);
+        if (door && door.isOpen) continue;
+      }
+      safe = Math.min(safe, Math.max(0.45, h.distance - 0.26));
+      break;
+    }
+
+    // Fast AABB corridor safety sweep to prevent clipping thin edges/frames
+    const sampleSteps = 6;
+    for (let i = 1; i <= sampleSteps; i++) {
+      const d = (safe * i) / sampleSteps;
+      const sx = origin.x + dir.x * d;
+      const sy = origin.y + dir.y * d;
+      const sz = origin.z + dir.z * d;
+      if (this.cameraCollidesAt(sx, sy, sz, 0.22)) {
+        safe = Math.max(0.48, ((i - 1) / sampleSteps) * safe);
+        break;
+      }
+    }
+
+    return safe;
+  }
+
+  private cameraCollidesAt(x: number, y: number, z: number, r: number): boolean {
+    for (const box of this.world.colliders) {
+      if (y <= box.minY || y >= box.maxY) continue;
+      if (box.id) {
+        const door = this.world.doors.find((d) => d.id === box.id);
+        if (door && door.isOpen) continue;
+      }
+      const cx = THREE.MathUtils.clamp(x, box.minX, box.maxX);
+      const cz = THREE.MathUtils.clamp(z, box.minZ, box.maxZ);
+      const distSq = (x - cx) ** 2 + (z - cz) ** 2;
+      if (distSq < r * r) return true;
+    }
+    return false;
+  }
+
   private updatePlayer(dt: number, elapsed: number): void {
     // Keyboard look fallback (ArrowLeft / ArrowRight)
     const turnSpeed = 2.1 * this.settings.mouseSensitivity;
@@ -1074,16 +1519,24 @@ export class ManjulikaEngine {
     if (this.keys['ArrowRight']) this.yaw -= turnSpeed * dt;
 
     if (this.isHiding && this.currentAlmirah) {
+      // Intimate first-person peep inside the wooden wardrobe; hide character rig cleanly
+      if (this.playerRig) this.playerRig.group.visible = false;
       this.playerVelX = 0;
+      this.playerVelY = 0;
       this.playerVelZ = 0;
       this.camera.position.lerp(this.currentAlmirah.hidePosition, 1 - Math.exp(-10 * dt));
       this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
       this.flashlight.intensity = THREE.MathUtils.damp(this.flashlight.intensity, 0, 12, dt);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 64, 8, dt);
+      if (this.flashlightBounce) {
+        this.flashlightBounce.intensity = THREE.MathUtils.damp(this.flashlightBounce.intensity, 0, 12, dt);
+      }
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 62, 8, dt);
       this.camera.updateProjectionMatrix();
       this.stamina = Math.min(100, this.stamina + 20 * dt);
       return;
     }
+
+    if (this.playerRig) this.playerRig.group.visible = true;
 
     const keyMoveF =
       (this.keys['KeyW'] || this.keys['ArrowUp'] ? 1 : 0) -
@@ -1123,42 +1576,200 @@ export class ManjulikaEngine {
       }
     }
 
-    // Smooth acceleration & deceleration for natural physical feel
-    const accelLambda = isMovingInput ? 12 : 14;
+    // Smooth acceleration & deceleration for realistic weight and inertia
+    const accelLambda = isMovingInput ? 11.5 : 13.5;
     this.playerVelX = THREE.MathUtils.damp(this.playerVelX, targetVx, accelLambda, dt);
     this.playerVelZ = THREE.MathUtils.damp(this.playerVelZ, targetVz, accelLambda, dt);
 
     const currentSpeed = Math.hypot(this.playerVelX, this.playerVelZ);
     if (currentSpeed > 0.02) {
       this.moveWithCollision(this.playerVelX * dt, this.playerVelZ * dt);
-      const speedNorm = Math.min(1, currentSpeed / WALK_SPEED);
-      this.headBobPhase += dt * (wantsSprint ? 13 : 8.5) * speedNorm;
-      this.bobAmp = THREE.MathUtils.damp(this.bobAmp, 0.042 * speedNorm, 10, dt);
-      if (currentSpeed > 0.9) {
-        this.audio.playFootstep(wantsSprint);
+    }
+
+    // Character naturally turns to face actual movement direction (or gently tracks camera aim when idle)
+    let targetBodyYaw = this.bodyYaw;
+    if (currentSpeed > 0.25) {
+      targetBodyYaw = Math.atan2(-this.playerVelX, -this.playerVelZ);
+    } else {
+      const aimDiff = Math.atan2(Math.sin(this.yaw - this.bodyYaw), Math.cos(this.yaw - this.bodyYaw));
+      if (Math.abs(aimDiff) > 0.72) {
+        targetBodyYaw = this.yaw - Math.sign(aimDiff) * 0.72;
+      } else if (this.flashlightOn) {
+        targetBodyYaw = this.yaw;
       }
+    }
+    const yawDelta = Math.atan2(Math.sin(targetBodyYaw - this.bodyYaw), Math.cos(targetBodyYaw - this.bodyYaw));
+    this.bodyYaw += yawDelta * (1 - Math.exp(-12 * dt));
+
+    // Real gravity & walkable floor/staircase ground detection
+    const currentFeetY = this.playerPos.y - PLAYER_EYE_Y;
+    const targetFeetY = getWalkableElevation(this.playerPos.x, this.playerPos.z, currentFeetY);
+    this.playerVelY -= GRAVITY * dt;
+    let nextFeetY = currentFeetY + this.playerVelY * dt;
+    if (nextFeetY <= targetFeetY + 0.06 && this.playerVelY <= 0) {
+      nextFeetY = THREE.MathUtils.damp(currentFeetY, targetFeetY, 22, dt);
+      this.playerVelY = 0;
+    } else if (targetFeetY > currentFeetY + 0.01) {
+      // Climbing stairs smoothly
+      nextFeetY = THREE.MathUtils.damp(currentFeetY, targetFeetY, 22, dt);
+      this.playerVelY = 0;
+    }
+    this.playerPos.y = nextFeetY + PLAYER_EYE_Y;
+
+    // Update procedural third-person character animation (Idle / Walk / Sprint / Torch Aim)
+    const speedNorm = Math.min(1, currentSpeed / WALK_SPEED);
+    const sprintBlend = THREE.MathUtils.clamp((currentSpeed - WALK_SPEED) / (SPRINT_SPEED - WALK_SPEED), 0, 1);
+
+    if (currentSpeed > 0.12) {
+      const strideFreq = THREE.MathUtils.lerp(7.8, 12.6, sprintBlend);
+      this.walkCycle += dt * strideFreq * Math.max(0.4, speedNorm);
+      this.headBobPhase = this.walkCycle;
+      this.bobAmp = THREE.MathUtils.damp(this.bobAmp, 0.032 * speedNorm, 10, dt);
+
+      // Footstep SFX synchronized strictly with stride zero-crossing!
+      const s = Math.sin(this.walkCycle);
+      if ((this.lastStrideSign < 0 && s >= 0) || (this.lastStrideSign > 0 && s <= 0)) {
+        if (currentSpeed > 0.85) {
+          this.audio.playFootstep(wantsSprint);
+        }
+      }
+      this.lastStrideSign = s >= 0 ? 1 : -1;
     } else {
       this.bobAmp = THREE.MathUtils.damp(this.bobAmp, 0, 10, dt);
     }
 
-    // Subtle sprint FOV widen & smooth settle
-    const targetFov = wantsSprint ? 73.5 : 68;
-    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
-      this.camera.updateProjectionMatrix();
+    if (this.playerRig) {
+      const rig = this.playerRig;
+      rig.group.position.set(this.playerPos.x, nextFeetY, this.playerPos.z);
+      rig.group.rotation.y = this.bodyYaw;
+
+      const strideSin = Math.sin(this.walkCycle);
+      const strideCos = Math.cos(this.walkCycle);
+      const legAmp = (0.48 + sprintBlend * 0.28) * speedNorm;
+      const armAmp = (0.42 + sprintBlend * 0.26) * speedNorm;
+
+      // Hip bounce & pelvic rotation
+      const idleBreath = Math.sin(elapsed * 2.1) * 0.012;
+      rig.hips.position.y = THREE.MathUtils.damp(
+        rig.hips.position.y,
+        0.90 + (Math.abs(strideCos) * 0.042 * speedNorm) + idleBreath * 0.35,
+        16,
+        dt
+      );
+      rig.hips.rotation.y = THREE.MathUtils.damp(rig.hips.rotation.y, -strideSin * 0.09 * speedNorm, 14, dt);
+
+      // Legs & Knees (forward swing = +X, knee bend back = -X)
+      const lSwing = strideSin * legAmp;
+      const rSwing = -strideSin * legAmp;
+      rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, lSwing, 16, dt);
+      rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, rSwing, 16, dt);
+      rig.leftKnee.rotation.x = THREE.MathUtils.damp(
+        rig.leftKnee.rotation.x,
+        -Math.max(0, Math.sin(this.walkCycle - 0.55)) * (0.62 + sprintBlend * 0.38) * speedNorm,
+        16,
+        dt
+      );
+      rig.rightKnee.rotation.x = THREE.MathUtils.damp(
+        rig.rightKnee.rotation.x,
+        -Math.max(0, Math.sin(this.walkCycle + Math.PI - 0.55)) * (0.62 + sprintBlend * 0.38) * speedNorm,
+        16,
+        dt
+      );
+
+      // Torso forward lean when sprinting + subtle counter-twist + breathing
+      const torsoLean = -(0.04 * speedNorm + sprintBlend * 0.2);
+      rig.torso.rotation.x = THREE.MathUtils.damp(rig.torso.rotation.x, torsoLean + idleBreath * 0.5, 10, dt);
+      rig.torso.rotation.y = THREE.MathUtils.damp(rig.torso.rotation.y, strideSin * 0.11 * speedNorm, 14, dt);
+
+      // Head tracks subtle camera pitch + relative aim yaw
+      const relYaw = THREE.MathUtils.clamp(
+        Math.atan2(Math.sin(this.yaw - this.bodyYaw), Math.cos(this.yaw - this.bodyYaw)),
+        -0.75,
+        0.75
+      );
+      rig.head.rotation.y = THREE.MathUtils.damp(rig.head.rotation.y, relYaw * 0.65, 12, dt);
+      rig.head.rotation.x = THREE.MathUtils.damp(rig.head.rotation.x, this.pitch * 0.45, 12, dt);
+
+      // Left arm swings opposite to left leg
+      rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, -strideSin * armAmp, 15, dt);
+      rig.leftForearm.rotation.x = THREE.MathUtils.damp(
+        rig.leftForearm.rotation.x,
+        0.18 + Math.max(0, -strideSin) * 0.35 * speedNorm + sprintBlend * 0.45,
+        14,
+        dt
+      );
+
+      // Right arm holds the Brass Torch steadily aimed forward toward camera pitch
+      const torchArmPitch = this.flashlightOn ? 0.52 + this.pitch * 0.42 : 0.12;
+      const torchForePitch = this.flashlightOn ? 0.88 + this.pitch * 0.4 : 0.22;
+      const torchBob = strideCos * 0.045 * speedNorm;
+      rig.rightArm.rotation.x = THREE.MathUtils.damp(rig.rightArm.rotation.x, torchArmPitch + torchBob, 14, dt);
+      rig.rightForearm.rotation.x = THREE.MathUtils.damp(rig.rightForearm.rotation.x, torchForePitch, 14, dt);
+
+      // Torch glowing glass feedback
+      rig.torchLensMat.color.setHex(this.flashlightOn ? 0xfff0cc : 0x2c2a2e);
+
+      // Ensure transforms update before reading world-space torch lens position
+      rig.group.updateMatrixWorld(true);
     }
 
-    // Smoothly track Ground / First Floor / Basement staircase elevation
-    const currentFeetY = this.playerPos.y - PLAYER_EYE_Y;
-    const targetFeetY = getWalkableElevation(this.playerPos.x, this.playerPos.z, currentFeetY);
-    const nextFeetY = THREE.MathUtils.damp(currentFeetY, targetFeetY, 22, dt);
-    this.playerPos.y = nextFeetY + PLAYER_EYE_Y;
+    // Over-the-shoulder Third-Person Camera with Raycast + AABB Wall/Corridor Collision
+    _camForward.set(
+      -Math.sin(this.yaw) * Math.cos(this.pitch),
+      Math.sin(this.pitch),
+      -Math.cos(this.yaw) * Math.cos(this.pitch)
+    ).normalize();
+    _camRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
-    const bobOffset = Math.sin(this.headBobPhase) * this.bobAmp;
-    this.camera.position.set(this.playerPos.x, this.playerPos.y + bobOffset, this.playerPos.z);
+    // Smooth camera follow pivot at player's upper-shoulder level
+    _camPivot.set(this.playerPos.x, nextFeetY + 1.48, this.playerPos.z);
+    if (!this.camInitialized) {
+      this.smoothPivot.copy(_camPivot);
+    } else {
+      this.smoothPivot.x = THREE.MathUtils.damp(this.smoothPivot.x, _camPivot.x, 14, dt);
+      this.smoothPivot.y = THREE.MathUtils.damp(this.smoothPivot.y, _camPivot.y, 14, dt);
+      this.smoothPivot.z = THREE.MathUtils.damp(this.smoothPivot.z, _camPivot.z, 14, dt);
+    }
+
+    // Collapse shoulder offset safely if player hugs a right-side wall
+    const desiredShoulder = 0.44;
+    const safeShoulder = this.computeSafeCameraBoom(this.smoothPivot, _camRight, desiredShoulder);
+    _shoulderPivot.copy(this.smoothPivot).addScaledVector(_camRight, Math.min(desiredShoulder, safeShoulder));
+
+    // Cast backward boom vector to keep camera strictly inside walls & corridors
+    _rayDir.copy(_camForward).negate();
+    const safeDist = this.computeSafeCameraBoom(_shoulderPivot, _rayDir, this.targetCamDist);
+
+    // Pull IN instantly when hitting a wall; ease OUT smoothly when space opens up
+    if (safeDist < this.currentCamDist) {
+      this.currentCamDist = safeDist;
+    } else {
+      this.currentCamDist = THREE.MathUtils.damp(this.currentCamDist, safeDist, 6.5, dt);
+    }
+
+    _camDesired.copy(_shoulderPivot).addScaledVector(_rayDir, this.currentCamDist);
+
+    // Keep camera vertically clamped strictly inside current floor envelope
+    const floorBaseY = getFloorFromY(nextFeetY) * FLOOR_HEIGHT;
+    _camDesired.y = THREE.MathUtils.clamp(_camDesired.y, nextFeetY + 0.36, floorBaseY + 3.9);
+
+    if (!this.camInitialized) {
+      this.smoothCamPos.copy(_camDesired);
+      this.camInitialized = true;
+    } else {
+      const followRate = safeDist < this.currentCamDist + 0.05 ? 28 : 16;
+      this.smoothCamPos.x = THREE.MathUtils.damp(this.smoothCamPos.x, _camDesired.x, followRate, dt);
+      this.smoothCamPos.y = THREE.MathUtils.damp(this.smoothCamPos.y, _camDesired.y, followRate, dt);
+      this.smoothCamPos.z = THREE.MathUtils.damp(this.smoothCamPos.z, _camDesired.z, followRate, dt);
+    }
 
     // Subtle terror camera tremble when Manjulika is very close
-    const shake = this.dangerLevel > 0.6 ? (this.dangerLevel - 0.6) * 0.015 : 0;
+    const shake = this.dangerLevel > 0.6 ? (this.dangerLevel - 0.6) * 0.012 : 0;
+    this.camera.position.set(
+      this.smoothCamPos.x,
+      this.smoothCamPos.y + Math.sin(this.headBobPhase) * this.bobAmp * 0.35,
+      this.smoothCamPos.z
+    );
     this.camera.rotation.set(
       this.pitch + Math.sin(elapsed * 29) * shake,
       this.yaw + Math.cos(elapsed * 23) * shake,
@@ -1166,18 +1777,49 @@ export class ManjulikaEngine {
       'YXZ'
     );
 
-    // Subtle handheld flashlight sway
-    const swayX = Math.cos(this.headBobPhase * 0.5) * 0.025 * (this.bobAmp / 0.042);
-    const swayY = Math.sin(this.headBobPhase) * 0.018 * (this.bobAmp / 0.042);
-    this.flashlightTarget.position.set(swayX, swayY, -1);
+    // Dynamic sprint FOV widen
+    const targetFov = wantsSprint ? 75 : 70;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
+      this.camera.updateProjectionMatrix();
+    }
 
-    // Flashlight intensity & eerie flicker near Manjulika
-    let targetFlash = this.flashlightOn ? 4.4 : 0;
+    // World-space Brass Torch light positioned right at character's hand & aimed along reticle direction
+    if (this.playerRig) {
+      this.playerRig.torchLensNode.getWorldPosition(_torchPos);
+    } else {
+      _torchPos.copy(_shoulderPivot);
+    }
+    const targetSwayX = Math.cos(this.headBobPhase * 0.5) * 0.06 * (this.bobAmp / 0.032);
+    const targetSwayY = Math.sin(this.headBobPhase) * 0.045 * (this.bobAmp / 0.032);
+    this.flashlightSwayX = THREE.MathUtils.damp(this.flashlightSwayX, targetSwayX, 11, dt);
+    this.flashlightSwayY = THREE.MathUtils.damp(this.flashlightSwayY, targetSwayY, 11, dt);
+
+    _torchAim
+      .copy(_shoulderPivot)
+      .addScaledVector(_camForward, 12)
+      .addScaledVector(_camRight, this.flashlightSwayX);
+    _torchAim.y += this.flashlightSwayY;
+
+    this.flashlight.position.copy(_torchPos);
+    this.flashlightTarget.position.copy(_torchAim);
+
+    this.flashlightBounce.position.copy(_torchPos).addScaledVector(_camForward, 0.45);
+
+    // Flashlight intensity, bounce fill & eerie flicker near Manjulika
+    let targetFlash = this.flashlightOn ? 5.2 : 0;
+    let targetBounce = this.flashlightOn ? 0.85 : 0;
     if (this.flashlightOn && this.dangerLevel > 0.45) {
       const flicker = Math.sin(elapsed * 37) * Math.cos(elapsed * 19);
-      if (flicker > 0.35) targetFlash = 0.6;
+      if (flicker > 0.35) {
+        targetFlash = 0.65;
+        targetBounce = 0.14;
+      }
     }
     this.flashlight.intensity = THREE.MathUtils.damp(this.flashlight.intensity, targetFlash, 18, dt);
+    if (this.flashlightBounce) {
+      this.flashlightBounce.intensity = THREE.MathUtils.damp(this.flashlightBounce.intensity, targetBounce, 18, dt);
+    }
   }
 
   private moveWithCollision(dx: number, dz: number): void {
@@ -1203,8 +1845,8 @@ export class ManjulikaEngine {
     }
   }
 
-  private collidesAt(x: number, z: number): boolean {
-    const r = PLAYER_RADIUS;
+  private collidesAt(x: number, z: number, radiusOverride?: number): boolean {
+    const r = radiusOverride ?? PLAYER_RADIUS;
     const feetY = this.playerPos.y - PLAYER_EYE_Y;
     for (const box of this.world.colliders) {
       // Only test colliders overlapping the player's current floor/elevation band
@@ -1230,9 +1872,14 @@ export class ManjulikaEngine {
       return;
     }
 
+    // Third-person interaction raycast along reticle, constrained to character reach
     this.raycaster.setFromCamera(this.centerNDC, this.camera);
-    this.raycaster.far = 3.2;
-    const hits = this.raycaster.intersectObjects(this.interactableMeshes, false);
+    this.raycaster.far = this.currentCamDist + 3.4;
+    const rawHits = this.raycaster.intersectObjects(this.interactableMeshes, false);
+
+    const feetY = this.playerPos.y - PLAYER_EYE_Y;
+    _v2.set(this.playerPos.x, feetY + 1.0, this.playerPos.z);
+    const hits = rawHits.filter((h) => h.point.distanceTo(_v2) <= 3.55);
 
     if (hits.length === 0) {
       this.currentTarget = null;
@@ -1494,15 +2141,25 @@ export class ManjulikaEngine {
       Math.abs(stairElevation - this.manjulikaPos.y) > 0.05 ? stairElevation : targetPos.y;
     this.manjulikaPos.y = THREE.MathUtils.damp(this.manjulikaPos.y, desiredY, 10, dt);
 
-    // Auto-open unlocked closed doors on Manjulika's current floor
+    // Gently deflect Manjulika around the central Havan Kund so she never clips through the stone altar
+    if (Math.abs(this.manjulikaPos.y) < 1.2) {
+      const hDist = Math.hypot(this.manjulikaPos.x, this.manjulikaPos.z);
+      const minAltarRadius = 1.62;
+      if (hDist > 0.001 && hDist < minAltarRadius) {
+        const push = minAltarRadius / hDist;
+        this.manjulikaPos.x *= push;
+        this.manjulikaPos.z *= push;
+      }
+    }
+
+    // Auto-open unlocked closed doors on Manjulika's current floor (check door center, not hinge pivot)
     for (const door of this.world.doors) {
       if (!door.isOpen && !door.lockedBy && !door.sealed) {
         const doorFloorY = door.floor * FLOOR_HEIGHT;
         if (Math.abs(this.manjulikaPos.y - doorFloorY) < 1.8) {
-          const dPos = door.pivot.position;
-          if (Math.hypot(this.manjulikaPos.x - dPos.x, this.manjulikaPos.z - dPos.z) < 1.55) {
+          if (Math.hypot(this.manjulikaPos.x - door.x, this.manjulikaPos.z - door.z) < 1.65) {
             door.isOpen = true;
-            door.targetAngle = Math.PI / 2.1;
+            door.targetAngle = door.swingDir * (Math.PI / 2.1);
             this.audio.playDoorCreak();
           }
         }
@@ -1564,6 +2221,9 @@ export class ManjulikaEngine {
     this.audio.playJumpscare();
     this.audio.setSpatialListener(0, 1.0);
 
+    // Hide player character during close-up jumpscare so Manjulika's face fills the frame cleanly
+    if (this.playerRig) this.playerRig.group.visible = false;
+
     // Place Manjulika directly in front of camera so her detailed face fills the frame
     _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     this.manjulika.group.position.copy(this.camera.position).addScaledVector(_forward, 0.78);
@@ -1588,6 +2248,7 @@ export class ManjulikaEngine {
       this.prana -= 1;
 
       if (this.prana <= 0) {
+        this.clearCheckpoint();
         this.phase = 'gameover';
         if (document.pointerLockElement === this.renderer.domElement) {
           document.exitPointerLock();
@@ -1598,8 +2259,15 @@ export class ManjulikaEngine {
         this.phase = 'playing';
         this.graceTimer = 4.0;
         this.playerPos.set(0, PLAYER_EYE_Y, 4.4);
+        this.playerVelX = 0;
+        this.playerVelY = 0;
+        this.playerVelZ = 0;
         this.yaw = 0;
-        this.pitch = 0;
+        this.bodyYaw = 0;
+        this.pitch = -0.06;
+        this.currentCamDist = this.targetCamDist;
+        this.camInitialized = false;
+        if (this.playerRig) this.playerRig.group.visible = true;
         this.aiState = 'patrol';
         this.currentWaypointId = 8;
         this.targetWaypointId = 6;
@@ -1740,6 +2408,7 @@ export class ManjulikaEngine {
     this.onHudUpdate({
       phase: this.phase,
       loadingLabel: this.loadingLabel,
+      loadingProgress: this.loadingProgress,
       prana: this.prana,
       maxPrana: this.maxPrana,
       stamina: this.stamina,
@@ -1771,6 +2440,7 @@ export class ManjulikaEngine {
       voiceStatus: this.audio.getVoiceStatus(),
       settings: { ...this.settings },
       difficulty: this.difficulty,
+      saveSummary: this.saveSummary,
     });
   }
 
@@ -1781,6 +2451,7 @@ export class ManjulikaEngine {
     this.unbindEvents();
     if (this.world) this.disposeObject3D(this.world.root);
     if (this.manjulika) this.disposeObject3D(this.manjulika.group);
+    if (this.playerRig) this.disposeObject3D(this.playerRig.group);
     this.audio.dispose();
     this.textures.dispose();
     this.renderer.dispose();

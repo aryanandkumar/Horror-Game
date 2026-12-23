@@ -33,6 +33,7 @@ export interface DoorObject {
   isOpen: boolean;
   targetAngle: number;
   currentAngle: number;
+  swingDir: 1 | -1;
   lockedBy: ItemId | null;
   sealed?: boolean;
   label: string;
@@ -160,7 +161,8 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
   const wallMat = new THREE.MeshStandardMaterial({
     map: textures.wallMap,
     bumpMap: textures.wallBump,
-    bumpScale: 0.032,
+    roughnessMap: textures.wallRoughness,
+    bumpScale: 0.036,
     roughness: 0.9,
     metalness: 0.03,
   });
@@ -168,48 +170,74 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
   const basementWallMat = new THREE.MeshStandardMaterial({
     map: textures.sandstoneMap,
     bumpMap: textures.sandstoneBump,
-    bumpScale: 0.035,
-    color: 0x7b7168,
-    roughness: 0.94,
-    metalness: 0.02,
+    roughnessMap: textures.sandstoneRoughness,
+    bumpScale: 0.04,
+    color: 0x736961,
+    roughness: 0.92,
+    metalness: 0.03,
   });
 
   const floorMat = new THREE.MeshStandardMaterial({
     map: textures.floorMap,
     roughnessMap: textures.floorRoughness,
     bumpMap: textures.floorBump,
-    bumpScale: 0.018,
-    roughness: 0.72,
-    metalness: 0.08,
+    bumpScale: 0.02,
+    roughness: 0.68,
+    metalness: 0.1,
   });
 
   const ceilingMat = new THREE.MeshStandardMaterial({
-    color: 0x16110e,
-    roughness: 0.95,
-    metalness: 0.02,
+    map: textures.ceilingMap,
+    roughness: 0.92,
+    metalness: 0.04,
   });
 
   const woodMat = new THREE.MeshStandardMaterial({
     map: textures.woodMap,
     bumpMap: textures.woodBump,
-    bumpScale: 0.024,
-    roughness: 0.58,
-    metalness: 0.08,
+    roughnessMap: textures.woodRoughness,
+    bumpScale: 0.028,
+    roughness: 0.56,
+    metalness: 0.09,
   });
 
   const sandstoneMat = new THREE.MeshStandardMaterial({
     map: textures.sandstoneMap,
     bumpMap: textures.sandstoneBump,
-    bumpScale: 0.022,
+    roughnessMap: textures.sandstoneRoughness,
+    bumpScale: 0.026,
     roughness: 0.84,
     metalness: 0.04,
   });
 
   const brassMat = new THREE.MeshStandardMaterial({
     color: 0xc9962c,
-    roughness: 0.28,
-    metalness: 0.88,
+    roughness: 0.24,
+    metalness: 0.9,
   });
+
+  const ironMat = new THREE.MeshStandardMaterial({
+    color: 0x2f3136,
+    roughness: 0.52,
+    metalness: 0.78,
+  });
+
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: textures.contactShadowTex,
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
+  const addContactShadow = (x: number, fy: number, z: number, w: number, d: number) => {
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(w, d), contactShadowMat);
+    sh.rotation.x = -Math.PI / 2;
+    sh.position.set(x, fy + 0.012, z);
+    root.add(sh);
+  };
 
   // Helper to add a horizontal slab piece (allows exact stairwell cutouts)
   const addFloorSlabRect = (
@@ -435,6 +463,7 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
       isOpen: false,
       targetAngle: 0,
       currentAngle: 0,
+      swingDir: doorConfig.swingDir,
       lockedBy: doorConfig.lockedBy,
       label: doorConfig.label,
       closedCollider,
@@ -474,6 +503,7 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
     isOpen: false,
     targetAngle: 0,
     currentAngle: 0,
+    swingDir: 1,
     lockedBy: null,
     sealed: true,
     label: 'Mukhya Dwar (Sealed Gate)',
@@ -724,6 +754,7 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
     cap.position.y = 3.96;
     pGroup.add(cap);
     root.add(pGroup);
+    addContactShadow(px, 0, pz, 1.35, 1.35);
     colliders.push({ minX: px - 0.43, maxX: px + 0.43, minY: 0, maxY: WALL_H, minZ: pz - 0.43, maxZ: pz + 0.43 });
   });
 
@@ -890,34 +921,27 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
     const alm = createAlmirah(def.id, def.pos, def.rot, textures);
     root.add(alm.group);
     almirahs.push(alm);
+    // Exact rotated footprint matching almirah geometry (1.35w x 0.92d)
+    const cos = Math.abs(Math.cos(def.rot));
+    const sin = Math.abs(Math.sin(def.rot));
+    const halfX = (1.35 * cos + 0.92 * sin) / 2;
+    const halfZ = (1.35 * sin + 0.92 * cos) / 2;
     colliders.push({
-      minX: def.pos.x - 0.65,
-      maxX: def.pos.x + 0.65,
+      minX: def.pos.x - halfX,
+      maxX: def.pos.x + halfX,
       minY: def.pos.y,
       maxY: def.pos.y + 2.4,
-      minZ: def.pos.z - 0.65,
-      maxZ: def.pos.z + 0.65,
+      minZ: def.pos.z - halfZ,
+      maxZ: def.pos.z + halfZ,
     });
   });
 
   // =========================================================================
-  // 8. FURNITURE ACROSS ALL 3 FLOORS
+  // 8. COMPOSITE MULTI-PART FURNITURE ACROSS ALL 3 FLOORS
   // =========================================================================
-  const addFurniture = (
-    floor: FloorLevel,
-    cx: number,
-    cz: number,
-    w: number,
-    h: number,
-    d: number,
-    mat: THREE.Material
-  ) => {
+  const registerCollider = (floor: FloorLevel, cx: number, cz: number, w: number, h: number, d: number) => {
     const fy = floor * FLOOR_HEIGHT;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(cx, fy + h / 2, cz);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    root.add(m);
+    addContactShadow(cx, fy, cz, w + 0.55, d + 0.55);
     colliders.push({
       minX: cx - w / 2,
       maxX: cx + w / 2,
@@ -926,32 +950,182 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
       minZ: cz - d / 2,
       maxZ: cz + d / 2,
     });
-    return m;
+  };
+
+  const addCarvedTable = (floor: FloorLevel, cx: number, cz: number, w: number, h: number, d: number, mat: THREE.Material) => {
+    const fy = floor * FLOOR_HEIGHT;
+    const g = new THREE.Group();
+    g.position.set(cx, fy, cz);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), mat);
+    top.position.y = h - 0.05;
+    top.castShadow = true;
+    top.receiveShadow = true;
+    g.add(top);
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(w - 0.18, 0.12, d - 0.18), mat);
+    apron.position.y = h - 0.16;
+    g.add(apron);
+    const legH = Math.max(0.2, h - 0.1);
+    const lx = w / 2 - 0.12;
+    const lz = d / 2 - 0.12;
+    [[-lx, -lz], [lx, -lz], [-lx, lz], [lx, lz]].forEach(([x, z]) => {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.04, legH, 8), mat);
+      leg.position.set(x, legH / 2, z);
+      leg.castShadow = true;
+      g.add(leg);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.045, 8), brassMat);
+      collar.position.set(x, 0.06, z);
+      g.add(collar);
+    });
+    root.add(g);
+    registerCollider(floor, cx, cz, w, h, d);
+  };
+
+  const velvetMat = new THREE.MeshStandardMaterial({ color: 0x5c1414, roughness: 0.84, metalness: 0.04 });
+  const addRoyalDiwan = (floor: FloorLevel, cx: number, cz: number, w: number, h: number, d: number) => {
+    const fy = floor * FLOOR_HEIGHT;
+    const g = new THREE.Group();
+    g.position.set(cx, fy, cz);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.62, d), woodMat);
+    base.position.y = h * 0.31;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    g.add(base);
+    const mattress = new THREE.Mesh(new THREE.BoxGeometry(w - 0.12, h * 0.38, d - 0.12), velvetMat);
+    mattress.position.y = h * 0.81;
+    mattress.receiveShadow = true;
+    g.add(mattress);
+    // Bolster cushions (masand)
+    [-w * 0.38, w * 0.38].forEach((bx) => {
+      const bolster = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, d * 0.65, 10), velvetMat);
+      bolster.rotation.x = Math.PI / 2;
+      bolster.position.set(bx, h + 0.07, 0);
+      g.add(bolster);
+    });
+    root.add(g);
+    registerCollider(floor, cx, cz, w, h, d);
+  };
+
+  const addBookshelf = (floor: FloorLevel, cx: number, cz: number, w: number, h: number, d: number) => {
+    const fy = floor * FLOOR_HEIGHT;
+    const g = new THREE.Group();
+    g.position.set(cx, fy, cz);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), woodMat);
+    body.position.y = h / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(w + 0.12, 0.14, d + 0.12), woodMat);
+    crown.position.y = h + 0.04;
+    g.add(crown);
+    const bookColors = [0x6b1d1d, 0x2b3a42, 0x4b3b28, 0x5c3a21];
+    for (let s = 0; s < 3; s++) {
+      const shelfY = 0.55 + s * 0.62;
+      const isWideX = w >= d;
+      const trim = new THREE.Mesh(
+        isWideX ? new THREE.BoxGeometry(w - 0.1, 0.05, d + 0.03) : new THREE.BoxGeometry(w + 0.03, 0.05, d - 0.1),
+        brassMat
+      );
+      trim.position.y = shelfY;
+      g.add(trim);
+      const bookBar = new THREE.Mesh(
+        isWideX ? new THREE.BoxGeometry(w * 0.72, 0.24, d * 0.55) : new THREE.BoxGeometry(w * 0.55, 0.24, d * 0.72),
+        new THREE.MeshStandardMaterial({ color: bookColors[s % bookColors.length], roughness: 0.8 })
+      );
+      bookBar.position.y = shelfY + 0.15;
+      g.add(bookBar);
+    }
+    root.add(g);
+    registerCollider(floor, cx, cz, w, h, d);
+  };
+
+  const addStoneAltar = (floor: FloorLevel, cx: number, cz: number, w: number, h: number, d: number, crimson = false) => {
+    const fy = floor * FLOOR_HEIGHT;
+    const g = new THREE.Group();
+    g.position.set(cx, fy, cz);
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w, 0.22, d), sandstoneMat);
+    plinth.position.y = 0.11;
+    plinth.receiveShadow = true;
+    g.add(plinth);
+    const core = new THREE.Mesh(new THREE.BoxGeometry(w - 0.18, h - 0.36, d - 0.18), sandstoneMat);
+    core.position.y = 0.22 + (h - 0.36) / 2;
+    core.castShadow = true;
+    g.add(core);
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.14, d + 0.08), sandstoneMat);
+    slab.position.y = h - 0.07;
+    slab.receiveShadow = true;
+    g.add(slab);
+    if (crimson) {
+      const cloth = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.02, d * 0.72), velvetMat);
+      cloth.position.y = h + 0.01;
+      g.add(cloth);
+    }
+    root.add(g);
+    registerCollider(floor, cx, cz, w, h, d);
+  };
+
+  const addWoodenChest = (floor: FloorLevel, cx: number, cz: number, w: number, h: number, d: number) => {
+    const fy = floor * FLOOR_HEIGHT;
+    const g = new THREE.Group();
+    g.position.set(cx, fy, cz);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h - 0.12, d), woodMat);
+    box.position.y = (h - 0.12) / 2;
+    box.castShadow = true;
+    box.receiveShadow = true;
+    g.add(box);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.12, d + 0.06), woodMat);
+    lid.position.y = h - 0.06;
+    g.add(lid);
+    [-w * 0.32, w * 0.32].forEach((sx) => {
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.06, h + 0.01, d + 0.08), ironMat);
+      strap.position.set(sx, h / 2, 0);
+      g.add(strap);
+    });
+    const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.06), brassMat);
+    clasp.position.set(0, h - 0.12, d / 2 + 0.04);
+    g.add(clasp);
+    root.add(g);
+    registerCollider(floor, cx, cz, w, h, d);
   };
 
   // Ground Floor Props
-  const velvetMat = new THREE.MeshStandardMaterial({ color: 0x5c1414, roughness: 0.82 });
-  addFurniture(0, -12, 0, 2.1, 0.62, 1.15, woodMat);
-  addFurniture(0, -12, 4.3, 3.2, 0.55, 1.1, velvetMat);
-  addFurniture(0, 14.5, -1.5, 1.6, 0.88, 3.8, sandstoneMat);
-  addFurniture(0, 11.8, 12.2, 1.9, 0.78, 1.1, woodMat);
-  addFurniture(0, 16.8, 9.2, 0.9, 2.5, 3.2, woodMat);
-  addFurniture(0, 11.8, 16.9, 3.6, 2.5, 0.9, woodMat);
-  addFurniture(0, 0, -14.8, 2.4, 0.58, 2.8, woodMat);
-  addFurniture(0, -4.8, -12.0, 0.9, 0.85, 1.8, woodMat);
-  addFurniture(0, -16.2, -11.5, 1.4, 0.85, 1.8, woodMat);
-  addFurniture(0, -9.2, -16.4, 1.8, 0.85, 1.2, woodMat);
-  addFurniture(0, 12, -14.8, 1.8, 0.9, 1.4, sandstoneMat);
+  addCarvedTable(0, -12, 0, 2.1, 0.62, 1.15, woodMat);
+  addRoyalDiwan(0, -12, 4.3, 3.2, 0.55, 1.1);
+  addStoneAltar(0, 14.5, -1.5, 1.6, 0.88, 3.8);
+  addCarvedTable(0, 11.8, 12.2, 1.9, 0.78, 1.1, woodMat);
+  addBookshelf(0, 16.8, 9.2, 0.9, 2.5, 3.2);
+  addBookshelf(0, 11.8, 16.9, 3.6, 2.5, 0.9);
+  addRoyalDiwan(0, 0, -14.8, 2.4, 0.58, 2.8);
+  addCarvedTable(0, -4.8, -12.0, 0.9, 0.85, 1.8, woodMat);
+  addWoodenChest(0, -16.2, -11.5, 1.4, 0.85, 1.8);
+  addWoodenChest(0, -9.2, -16.4, 1.8, 0.85, 1.2);
+  addStoneAltar(0, 12, -14.8, 1.8, 0.9, 1.4, true);
 
   // First Floor Props
-  addFurniture(1, -9.2, -3.5, 2.1, 0.6, 2.5, woodMat); // Rani Bed
-  addFurniture(1, 0, 0, 2.2, 0.65, 1.3, velvetMat); // Sangeet Sabhagar Diwan
-  addFurniture(1, 9.2, 2.2, 1.6, 0.85, 1.2, woodMat); // Purani Chhat Trunk
+  addRoyalDiwan(1, -9.2, -3.5, 2.1, 0.6, 2.5); // Rani Bed
+  addRoyalDiwan(1, 0, 0, 2.2, 0.65, 1.3); // Sangeet Sabhagar Diwan
+  addWoodenChest(1, 9.2, 2.2, 1.6, 0.85, 1.2); // Purani Chhat Trunk
 
   // Basement Props
-  addFurniture(-1, -9.5, -2.5, 1.8, 0.92, 1.5, sandstoneMat); // Kala Jadu Altar
-  addFurniture(-1, 9.2, -3.0, 1.4, 0.88, 1.4, woodMat); // Basement Crates
-  addFurniture(-1, 0, -2.5, 1.8, 0.75, 1.1, woodMat); // Tahkhana Table
+  addStoneAltar(-1, -9.5, -2.5, 1.8, 0.92, 1.5, true); // Kala Jadu Altar
+  addWoodenChest(-1, 9.2, -3.0, 1.4, 0.88, 1.4); // Basement Crates
+  addCarvedTable(-1, 0, -2.5, 1.8, 0.75, 1.1, woodMat); // Tahkhana Table
+
+  // Floor-specific atmospheric mood lights (stairwells, upper moon glow, basement crimson ritual)
+  const westStairLight = new THREE.PointLight(0xffb870, 1.15, 7.5, 1.8);
+  westStairLight.position.set(-4.2, FLOOR_HEIGHT * 0.55 + 1.8, 11.5);
+  root.add(westStairLight);
+
+  const eastStairLight = new THREE.PointLight(0x7c97c9, 1.1, 7.5, 1.8);
+  eastStairLight.position.set(4.2, -FLOOR_HEIGHT * 0.5 + 1.6, 11.5);
+  root.add(eastStairLight);
+
+  const kalaJaduMood = new THREE.PointLight(0x8a1c1c, 1.45, 9.0, 1.7);
+  kalaJaduMood.position.set(-9.5, -FLOOR_HEIGHT + 2.4, -0.5);
+  root.add(kalaJaduMood);
+
+  const upperMoonMood = new THREE.PointLight(0x6b83b8, 1.1, 11.0, 1.6);
+  upperMoonMood.position.set(0, FLOOR_HEIGHT + 3.0, 11.0);
+  root.add(upperMoonMood);
 
   // =========================================================================
   // 9. FLICKERING BRASS OIL DIYAS ON ALL 3 FLOORS
@@ -1042,6 +1216,14 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
         body: 'The Tahkhana Key was hidden upstairs in Purani Chhat Loft so no one could enter Kala Jadu Kaksha below. Beware—Manjulika climbs the stairs when she hears footsteps.',
       },
       pos: new THREE.Vector3(0, -FLOOR_HEIGHT + 0.76, -2.5),
+    },
+    {
+      note: {
+        id: 'note_rani',
+        title: "Rani's Last Letter",
+        body: 'Her ghungroo still echo through Sangeet Sabhagar at midnight. The Chamber Key lies either in Darbar Hall or the abandoned Rasoi, while the Sanctum Key guards the hidden inner shrine below.',
+      },
+      pos: new THREE.Vector3(0, FLOOR_HEIGHT + 0.66, 0.3),
     },
   ];
 

@@ -10,6 +10,7 @@ import { DEFAULT_GAME_SETTINGS, Difficulty, GameSettings, HudSnapshot } from './
 const INITIAL_HUD: HudSnapshot = {
   phase: 'loading',
   loadingLabel: 'Preparing Rajgarh Haveli...',
+  loadingProgress: 10,
   prana: 3,
   maxPrana: 3,
   stamina: 100,
@@ -41,6 +42,7 @@ const INITIAL_HUD: HudSnapshot = {
   voiceStatus: 'ready',
   settings: { ...DEFAULT_GAME_SETTINGS },
   difficulty: 'normal',
+  saveSummary: null,
 };
 
 export function App() {
@@ -85,6 +87,15 @@ export function App() {
     setSettingsOpen(false);
     engineRef.current?.startNewGame(difficulty);
   }, [difficulty]);
+
+  const handleContinue = useCallback(() => {
+    setSettingsOpen(false);
+    engineRef.current?.continueGame();
+  }, []);
+
+  const handleSaveCheckpoint = useCallback(() => {
+    engineRef.current?.manualSaveCheckpoint();
+  }, []);
 
   const handleTouchMove = useCallback((x: number, y: number) => {
     engineRef.current?.setTouchMove(x, y);
@@ -133,13 +144,17 @@ export function App() {
       {/* Dedicated isolated WebGL mount container */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
-      {hud.phase === 'loading' && <LoadingScreen label={hud.loadingLabel} />}
+      {hud.phase === 'loading' && (
+        <LoadingScreen label={hud.loadingLabel} progress={hud.loadingProgress} />
+      )}
 
       {hud.phase === 'menu' && (
         <TitleScreen
           difficulty={difficulty}
           onSelectDifficulty={setDifficulty}
           onStart={handleStart}
+          onContinue={handleContinue}
+          saveSummary={hud.saveSummary}
           muted={hud.muted}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -167,6 +182,7 @@ export function App() {
           onDropItem={handleDropItem}
           onOpenSettings={() => setSettingsOpen(true)}
           onRestart={handleStart}
+          onSaveCheckpoint={handleSaveCheckpoint}
         />
       )}
 

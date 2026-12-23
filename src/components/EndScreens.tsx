@@ -73,11 +73,11 @@ export const EndScreens: React.FC<EndScreensProps> = ({
           </div>
         </div>
 
-        <div className="mt-7 flex items-center justify-center gap-3">
+        <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             onClick={onPlayAgain}
-            className={`rounded-lg px-6 py-2.5 text-sm font-semibold text-white cursor-pointer ${
+            className={`rounded-lg px-6 py-2.5 text-sm font-semibold text-white transition-colors whitespace-nowrap cursor-pointer ${
               isVictory
                 ? 'bg-amber-600 hover:bg-amber-500'
                 : 'bg-red-700 hover:bg-red-600'
@@ -88,7 +88,7 @@ export const EndScreens: React.FC<EndScreensProps> = ({
           <button
             type="button"
             onClick={onMainMenu}
-            className="rounded-lg border border-white/15 bg-white/5 px-6 py-2.5 text-sm font-medium text-[#EAE2D6] hover:bg-white/10 cursor-pointer"
+            className="rounded-lg border border-white/15 bg-white/5 px-6 py-2.5 text-sm font-medium text-[#EAE2D6] transition-colors hover:bg-white/10 whitespace-nowrap cursor-pointer"
           >
             Main Menu
           </button>

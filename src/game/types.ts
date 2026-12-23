@@ -14,6 +14,7 @@ export type FloorLevel = -1 | 0 | 1;
 export type GraphicsQuality = 'balanced' | 'high';
 
 export interface GameSettings {
+  masterVolume: number;
   musicVolume: number;
   voiceVolume: number;
   sfxVolume: number;
@@ -23,6 +24,7 @@ export interface GameSettings {
 }
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
+  masterVolume: 0.9,
   musicVolume: 0.72,
   voiceVolume: 1.0,
   sfxVolume: 0.85,
@@ -30,6 +32,15 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   mouseSensitivity: 1.0,
   quality: 'high',
 };
+
+export interface SaveSummary {
+  difficulty: Difficulty;
+  floor: FloorLevel;
+  roomName: string;
+  placedRelicsCount: number;
+  elapsedSeconds: number;
+  savedAt: number;
+}
 
 export type ItemId =
   | 'chamber_key'
@@ -159,6 +170,7 @@ export type PlayerPromptTopic = 'where' | 'story' | 'leave' | 'forgive';
 export interface HudSnapshot {
   phase: GamePhase;
   loadingLabel: string;
+  loadingProgress: number;
   prana: number;
   maxPrana: number;
   stamina: number;
@@ -190,4 +202,5 @@ export interface HudSnapshot {
   voiceStatus: 'ready' | 'fallback' | 'loading' | 'unavailable';
   settings: GameSettings;
   difficulty: Difficulty;
+  saveSummary: SaveSummary | null;
 }

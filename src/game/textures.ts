@@ -3,14 +3,19 @@ import * as THREE from 'three';
 export interface ProceduralTextureSet {
   wallMap: THREE.CanvasTexture;
   wallBump: THREE.CanvasTexture;
+  wallRoughness: THREE.CanvasTexture;
   floorMap: THREE.CanvasTexture;
   floorRoughness: THREE.CanvasTexture;
   floorBump: THREE.CanvasTexture;
   woodMap: THREE.CanvasTexture;
   woodBump: THREE.CanvasTexture;
+  woodRoughness: THREE.CanvasTexture;
+  ceilingMap: THREE.CanvasTexture;
   sareeMap: THREE.CanvasTexture;
   sandstoneMap: THREE.CanvasTexture;
   sandstoneBump: THREE.CanvasTexture;
+  sandstoneRoughness: THREE.CanvasTexture;
+  contactShadowTex: THREE.CanvasTexture;
   parchmentMap: THREE.CanvasTexture;
   portraitMap: THREE.CanvasTexture;
   manjulikaFaceMap: THREE.CanvasTexture;
@@ -140,6 +145,22 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const wallBump = configureTexture(wallBC, false, 2, 1, maxAniso);
   allTextures.push(wallBump);
 
+  // Wall roughness map (damp lower plaster is slightly glossier than chalky upper plaster)
+  const [wallRC, wrCtx] = makeCanvas(512, 512);
+  const wrGrad = wrCtx.createLinearGradient(0, 0, 0, 512);
+  wrGrad.addColorStop(0, '#ededed');
+  wrGrad.addColorStop(0.65, '#dcdcdc');
+  wrGrad.addColorStop(1, '#989898');
+  wrCtx.fillStyle = wrGrad;
+  wrCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 1600; i++) {
+    const v = 130 + Math.floor(Math.random() * 110);
+    wrCtx.fillStyle = `rgba(${v},${v},${v},0.35)`;
+    wrCtx.fillRect(Math.random() * 512, Math.random() * 512, 8, 8);
+  }
+  const wallRoughness = configureTexture(wallRC, false, 2, 1, maxAniso);
+  allTextures.push(wallRoughness);
+
   // 2. Detailed Weathered Marble & Slate Checkered Courtyard Floor
   const [floorC, fCtx] = makeCanvas(1024, 1024);
   const tile = 256;
@@ -253,6 +274,45 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const woodBump = configureTexture(woodBC, false, 1, 1, maxAniso);
   allTextures.push(woodBump);
 
+  // Wood roughness map (slightly worn glossy raised panels, matte deep grooves)
+  const [woodRC, wdrCtx] = makeCanvas(256, 512);
+  wdrCtx.fillStyle = '#8d8d8d';
+  wdrCtx.fillRect(0, 0, 256, 512);
+  for (let x = 0; x < 256; x += 2) {
+    const v = 110 + Math.floor(Math.sin(x * 0.14) * 28 + Math.random() * 20);
+    wdrCtx.fillStyle = `rgb(${v},${v},${v})`;
+    wdrCtx.fillRect(x, 0, 2, 512);
+  }
+  wdrCtx.strokeStyle = '#ececec';
+  wdrCtx.lineWidth = 8;
+  wdrCtx.strokeRect(18, 22, 220, 210);
+  wdrCtx.strokeRect(18, 260, 220, 224);
+  const woodRoughness = configureTexture(woodRC, false, 1, 1, maxAniso);
+  allTextures.push(woodRoughness);
+
+  // Aged Wooden Coffered Ceiling Texture
+  const [ceilC, cCtx] = makeCanvas(512, 512);
+  cCtx.fillStyle = '#18110e';
+  cCtx.fillRect(0, 0, 512, 512);
+  for (let y = 0; y < 512; y += 64) {
+    cCtx.fillStyle = '#241812';
+    cCtx.fillRect(0, y + 6, 512, 52);
+    cCtx.fillStyle = 'rgba(0,0,0,0.45)';
+    cCtx.fillRect(0, y, 512, 6);
+    for (let x = 0; x < 512; x += 4) {
+      if (Math.random() > 0.65) {
+        cCtx.fillStyle = 'rgba(62, 42, 28, 0.25)';
+        cCtx.fillRect(x, y + 6, 3, 52);
+      }
+    }
+  }
+  for (let x = 0; x < 512; x += 128) {
+    cCtx.fillStyle = '#120b08';
+    cCtx.fillRect(x, 0, 14, 512);
+  }
+  const ceilingMap = configureTexture(ceilC, true, 6, 6, maxAniso);
+  allTextures.push(ceilingMap);
+
   // 4. Intricate Crimson & Gold Banarasi Brocade Silk (Manjulika Saree)
   const [sareeC, sCtx] = makeCanvas(512, 512);
   sCtx.fillStyle = '#5c070f';
@@ -322,6 +382,38 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   }
   const sandstoneBump = configureTexture(sandBC, false, 1, 2, maxAniso);
   allTextures.push(sandstoneBump);
+
+  // Sandstone roughness map (rough chisel stone with damp crevices)
+  const [sandRC, snrCtx] = makeCanvas(256, 256);
+  snrCtx.fillStyle = '#d4d4d4';
+  snrCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1600; i++) {
+    const v = 160 + Math.floor(Math.random() * 80);
+    snrCtx.fillStyle = `rgb(${v},${v},${v})`;
+    snrCtx.fillRect(Math.random() * 256, Math.random() * 256, 4, 4);
+  }
+  snrCtx.strokeStyle = '#7a7a7a';
+  snrCtx.lineWidth = 3;
+  for (let y = 32; y < 256; y += 64) {
+    snrCtx.beginPath();
+    snrCtx.moveTo(0, y);
+    snrCtx.lineTo(256, y);
+    snrCtx.stroke();
+  }
+  const sandstoneRoughness = configureTexture(sandRC, false, 1, 2, maxAniso);
+  allTextures.push(sandstoneRoughness);
+
+  // Soft radial contact shadow decal texture for grounded characters & furniture
+  const [csC, csCtx] = makeCanvas(128, 128);
+  const csGrad = csCtx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  csGrad.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
+  csGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.34)');
+  csGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  csCtx.fillStyle = csGrad;
+  csCtx.fillRect(0, 0, 128, 128);
+  const contactShadowTex = new THREE.CanvasTexture(csC);
+  contactShadowTex.needsUpdate = true;
+  allTextures.push(contactShadowTex);
 
   // 6. Ancient Tantra Parchment
   const [parchC, pCtx] = makeCanvas(256, 256);
@@ -752,14 +844,19 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   return {
     wallMap,
     wallBump,
+    wallRoughness,
     floorMap,
     floorRoughness,
     floorBump,
     woodMap,
     woodBump,
+    woodRoughness,
+    ceilingMap,
     sareeMap,
     sandstoneMap,
     sandstoneBump,
+    sandstoneRoughness,
+    contactShadowTex,
     parchmentMap,
     portraitMap,
     manjulikaFaceMap,

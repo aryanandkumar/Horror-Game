@@ -100,6 +100,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <SliderRow
+            label="Master Volume"
+            value={settings.masterVolume}
+            display={`${Math.round(settings.masterVolume * 100)}%`}
+            onChange={(masterVolume) => onUpdateSettings({ masterVolume })}
+          />
+          <div className="h-px bg-white/8" />
+          <SliderRow
             label="Background Music & Ambience"
             value={settings.musicVolume}
             display={`${Math.round(settings.musicVolume * 100)}%`}

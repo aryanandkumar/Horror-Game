@@ -1,20 +1,36 @@
 import React, { useState } from 'react';
 import { Flame, KeyRound, EyeOff, Settings, Volume2, VolumeX } from 'lucide-react';
-import { Difficulty } from '../game/types';
+import { Difficulty, FloorLevel, SaveSummary } from '../game/types';
 
 interface TitleScreenProps {
   difficulty: Difficulty;
   onSelectDifficulty: (diff: Difficulty) => void;
   onStart: () => void;
+  onContinue: () => void;
+  saveSummary: SaveSummary | null;
   muted: boolean;
   onToggleMute: () => void;
   onOpenSettings: () => void;
+}
+
+const SAVE_FLOOR_LABEL: Record<FloorLevel, string> = {
+  1: 'First Floor',
+  0: 'Ground Floor',
+  '-1': 'Basement',
+};
+
+function formatSaveTime(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   difficulty,
   onSelectDifficulty,
   onStart,
+  onContinue,
+  saveSummary,
   muted,
   onToggleMute,
   onOpenSettings,
@@ -71,7 +87,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* Main Left Editorial Column */}
       <div className="relative z-10 flex h-full w-full max-w-2xl flex-col justify-start overflow-y-auto px-5 py-16 sm:justify-center sm:px-14 sm:py-12 lg:px-20">
         <p className="mb-3 text-xs font-medium tracking-[0.22em] text-amber-400/90 uppercase">
-          Rajgarh Haveli · First-Person Survival Horror
+          Rajgarh Haveli · Third-Person Survival Horror
         </p>
 
         <h1 className="font-display text-5xl font-bold tracking-wide text-[#F6EFE6] sm:text-6xl lg:text-7xl text-balance">
@@ -115,7 +131,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </div>
 
-        {/* Difficulty Selector + Primary CTA */}
+        {/* Difficulty Selector + Primary CTAs */}
         <div className="mt-8 flex flex-wrap items-center gap-4">
           <div className="flex items-center rounded-lg border border-white/12 bg-[#141114]/90 p-1">
             <button
@@ -142,14 +158,39 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onStart}
-            className="rounded-lg bg-red-700 px-8 py-3 text-sm font-semibold tracking-wide text-white shadow-lg transition-colors hover:bg-red-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Start Game
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            {saveSummary && (
+              <button
+                type="button"
+                onClick={onContinue}
+                className="rounded-lg bg-amber-600 px-7 py-3 text-sm font-semibold tracking-wide text-white shadow-lg transition-colors hover:bg-amber-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Continue
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onStart}
+              className={`rounded-lg px-8 py-3 text-sm font-semibold tracking-wide shadow-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 whitespace-nowrap shrink-0 cursor-pointer ${
+                saveSummary
+                  ? 'border border-white/20 bg-[#181316]/90 text-[#F2EAE0] hover:border-red-500/50 hover:bg-red-950/50'
+                  : 'bg-red-700 text-white hover:bg-red-600'
+              }`}
+            >
+              {saveSummary ? 'New Game' : 'Start Game'}
+            </button>
+          </div>
         </div>
+
+        {saveSummary && (
+          <p className="mt-3 text-xs text-[#B5A99B]">
+            Saved checkpoint: {SAVE_FLOOR_LABEL[saveSummary.floor]} · {saveSummary.roomName} ·{' '}
+            <span className="font-mono-tabular text-amber-300/90">
+              {saveSummary.placedRelicsCount}/4 relics
+            </span>{' '}
+            · <span className="font-mono-tabular">{formatSaveTime(saveSummary.elapsedSeconds)}</span>
+          </p>
+        )}
 
         {/* Controls Strip */}
         <div className="mt-7 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#9B9084]">
@@ -164,6 +205,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <span>F — Torch</span>
           <span aria-hidden="true">·</span>
           <span>M — Map</span>
+          <span aria-hidden="true">·</span>
+          <span>C / Scroll — Camera</span>
           <span aria-hidden="true">·</span>
           <span>V — Talk to Manjulika</span>
         </div>

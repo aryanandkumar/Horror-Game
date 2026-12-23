@@ -6,6 +6,7 @@ import {
   MessageSquare,
   Pause,
   RotateCcw,
+  Save,
   Settings,
   BookOpen,
   Sparkles,
@@ -37,6 +38,7 @@ interface GameHUDProps {
   onDropItem: () => void;
   onOpenSettings: () => void;
   onRestart: () => void;
+  onSaveCheckpoint: () => void;
 }
 
 const FLOOR_NAME: Record<FloorLevel, string> = {
@@ -91,6 +93,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onDropItem,
   onOpenSettings,
   onRestart,
+  onSaveCheckpoint,
 }) => {
   const isTouchDevice = useIsTouchDevice();
   const showVignette = hud.dangerLevel > 0.18 || hud.phase === 'jumpscare';
@@ -152,8 +155,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {/* Top-Left: Floor, Room Name, Prana Lives, Exorcism Progress */}
           <div className="pointer-events-auto flex max-w-[60vw] flex-col gap-1.5 rounded-lg border border-white/12 bg-[#0d0b0e]/88 px-3 py-2 sm:max-w-none sm:gap-2 sm:px-4 sm:py-3">
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
-              <span className="rounded border border-amber-500/35 bg-amber-950/40 px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-amber-300 uppercase sm:px-2 sm:text-[10px]">
+              <span className="text-[9px] font-semibold tracking-wider text-amber-400 uppercase sm:text-[10px]">
                 {FLOOR_NAME[hud.currentFloor]}
+              </span>
+              <span className="text-[10px] text-white/25" aria-hidden="true">
+                ·
               </span>
               <span className="font-display truncate text-xs font-semibold tracking-wide text-[#F3ECE2] sm:text-base">
                 {hud.currentRoomName}
@@ -471,6 +477,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <p>Shift — Sprint (Attracts Manjulika)</p>
               <p>E — Open Doors, Pick Up Relics, Hide in Almirahs, Offer at Havan Kund</p>
               <p>F — Toggle Torch · M — 3-Floor Haveli Map · V — Talk to Manjulika</p>
+              <p>C / Mouse Scroll — Camera Distance (Close / Normal / Wide)</p>
               <p>1 / 2 / 3 — Select Inventory Slot · G — Drop Item</p>
             </div>
 
@@ -482,7 +489,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               >
                 Resume
               </button>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={onSaveCheckpoint}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-[#EAE2D6] hover:border-amber-500/40 cursor-pointer whitespace-nowrap"
+                >
+                  <Save className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Save</span>
+                </button>
                 <button
                   type="button"
                   onClick={onOpenSettings}

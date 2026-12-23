@@ -1,4 +1,4 @@
-import { PlayerPromptTopic } from './types';
+import { FloorLevel, PlayerPromptTopic } from './types';
 
 export interface VoiceLineDef {
   id: string;
@@ -19,6 +19,7 @@ export type VoiceContext =
 export type VoiceStatus = 'ready' | 'fallback' | 'loading' | 'unavailable';
 
 export interface AudioVolumes {
+  master: number;
   music: number;
   voice: number;
   sfx: number;
@@ -191,6 +192,7 @@ export class HorrorAudioEngine {
   private droneOsc1: OscillatorNode | null = null;
   private droneOsc2: OscillatorNode | null = null;
   private droneOsc3: OscillatorNode | null = null;
+  private droneFilter: BiquadFilterNode | null = null;
   private droneGain: GainNode | null = null;
   private windSource: AudioBufferSourceNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
@@ -203,6 +205,7 @@ export class HorrorAudioEngine {
   private voiceToken = 0;
 
   private volumes: AudioVolumes = {
+    master: 0.9,
     music: 0.72,
     voice: 1.0,
     sfx: 0.85,
@@ -279,7 +282,7 @@ export class HorrorAudioEngine {
 
     // Master + Independent Buses
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = this.volumes.muted ? 0 : 0.88;
+    this.masterGain.gain.value = this.volumes.muted ? 0 : this.volumes.master;
     this.masterGain.connect(this.ctx.destination);
 
     this.musicBus = this.ctx.createGain();
@@ -373,6 +376,7 @@ export class HorrorAudioEngine {
   }
 
   public setVolumes(next: Partial<AudioVolumes>): void {
+    if (typeof next.master === 'number') this.volumes.master = clamp01(next.master);
     if (typeof next.music === 'number') this.volumes.music = clamp01(next.music);
     if (typeof next.voice === 'number') this.volumes.voice = clamp01(next.voice);
     if (typeof next.sfx === 'number') this.volumes.sfx = clamp01(next.sfx);
@@ -422,7 +426,7 @@ export class HorrorAudioEngine {
   private applyBusGains(): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    const masterTarget = this.volumes.muted ? 0 : 0.88;
+    const masterTarget = this.volumes.muted ? 0 : this.volumes.master;
     const pauseDuck = this.paused ? 0.25 : 1.0;
 
     this.masterGain?.gain.setTargetAtTime(masterTarget, now, 0.05);
@@ -663,6 +667,7 @@ export class HorrorAudioEngine {
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.value = 175;
+    this.droneFilter = filter;
 
     this.droneOsc1 = this.ctx.createOscillator();
     this.droneOsc1.type = 'sawtooth';
@@ -720,15 +725,27 @@ export class HorrorAudioEngine {
     this.windSource.start(now);
   }
 
-  public updateAmbience(elapsedSec: number, danger: number): void {
+  public updateAmbience(elapsedSec: number, danger: number, floor: FloorLevel = 0): void {
     if (!this.ctx || !this.sfxBus || this.paused) return;
+
+    const now = this.ctx.currentTime;
+    // Floor-aware acoustic shift: deeper rumble in Basement, slightly airier on First Floor
+    const floorWindShift = floor === -1 ? -65 : floor === 1 ? 65 : 0;
+    const floorDroneCutoff = floor === -1 ? 132 : floor === 1 ? 205 : 175;
+
+    if (this.droneFilter) {
+      this.droneFilter.frequency.setTargetAtTime(floorDroneCutoff + danger * 70, now, 0.4);
+    }
 
     // Gentle moving wind swell
     if (this.windFilter && this.windGain) {
-      const now = this.ctx.currentTime;
-      const swell = 210 + Math.sin(elapsedSec * 0.17) * 95 + danger * 180;
+      const swell = Math.max(95, 210 + floorWindShift + Math.sin(elapsedSec * 0.17) * 95 + danger * 180);
+      const windLevel =
+        (floor === -1 ? 0.055 : floor === 1 ? 0.095 : 0.075) +
+        Math.sin(elapsedSec * 0.11) * 0.03 +
+        danger * 0.05;
       this.windFilter.frequency.setTargetAtTime(swell, now, 0.25);
-      this.windGain.gain.setTargetAtTime(0.075 + Math.sin(elapsedSec * 0.11) * 0.03 + danger * 0.05, now, 0.3);
+      this.windGain.gain.setTargetAtTime(Math.max(0.02, windLevel), now, 0.3);
     }
 
     if (this.volumes.muted) return;
@@ -1026,6 +1043,71 @@ export class HorrorAudioEngine {
     gain.connect(this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.46);
+  }
+
+  public playDoorClose(): void {
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Deep wooden frame thud
+    const thud = this.ctx.createOscillator();
+    const thudGain = this.ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(108, now);
+    thud.frequency.exponentialRampToValueAtTime(36, now + 0.16);
+    thudGain.gain.setValueAtTime(0.24, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    thud.connect(thudGain);
+    thudGain.connect(this.sfxBus);
+    thud.start(now);
+    thud.stop(now + 0.2);
+
+    // Metallic latch click
+    const latch = this.ctx.createOscillator();
+    const latchGain = this.ctx.createGain();
+    latch.type = 'square';
+    latch.frequency.setValueAtTime(380, now + 0.06);
+    latch.frequency.exponentialRampToValueAtTime(160, now + 0.11);
+    latchGain.gain.setValueAtTime(0.055, now + 0.06);
+    latchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    latch.connect(latchGain);
+    latchGain.connect(this.sfxBus);
+    latch.start(now + 0.06);
+    latch.stop(now + 0.13);
+  }
+
+  public playUnlockChime(): void {
+    if (!this.ctx || !this.sfxBus || this.volumes.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Crisp iron key turn
+    [0, 0.075].forEach((offset, idx) => {
+      if (!this.ctx || !this.sfxBus) return;
+      const t = now + offset;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(idx === 0 ? 520 : 790, t);
+      osc.frequency.exponentialRampToValueAtTime(idx === 0 ? 290 : 480, t + 0.055);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+      osc.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(t);
+      osc.stop(t + 0.07);
+    });
+
+    // Subtle brass resonant shimmer
+    const chime = this.ctx.createOscillator();
+    const chimeGain = this.ctx.createGain();
+    chime.type = 'sine';
+    chime.frequency.setValueAtTime(1046.5, now + 0.11);
+    chimeGain.gain.setValueAtTime(0.1, now + 0.11);
+    chimeGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.48);
+    chime.connect(chimeGain);
+    chimeGain.connect(this.sfxBus);
+    chime.start(now + 0.11);
+    chime.stop(now + 0.5);
   }
 
   public playLockedRattle(): void {

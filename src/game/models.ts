@@ -541,8 +541,25 @@ export function createManjulikaModel(textures: ProceduralTextureSet): ManjulikaR
   torso.add(leftArm);
   torso.add(rightArm);
 
-  const auraLight = new THREE.PointLight(0x991b1b, 1.35, 5.5, 2);
-  auraLight.position.set(0, 1.48, 0.25);
+  // Grounded soft contact shadow beneath Manjulika
+  const ghostShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.95, 0.95),
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadowTex,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  ghostShadow.rotation.x = -Math.PI / 2;
+  ghostShadow.position.y = 0.015;
+  group.add(ghostShadow);
+
+  const auraLight = new THREE.PointLight(0x991b1b, 1.55, 6.2, 1.85);
+  auraLight.position.set(0, 1.48, 0.34);
   group.add(auraLight);
 
   return {
@@ -569,10 +586,28 @@ export function createHavanKund(textures: ProceduralTextureSet): HavanKundRig {
   const stoneMat = new THREE.MeshStandardMaterial({
     map: textures.sandstoneMap,
     bumpMap: textures.sandstoneBump,
-    bumpScale: 0.02,
+    roughnessMap: textures.sandstoneRoughness,
+    bumpScale: 0.024,
     roughness: 0.85,
     metalness: 0.05,
   });
+
+  // Ground contact shadow beneath Havan Kund
+  const havanShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.2, 3.2),
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadowTex,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  havanShadow.rotation.x = -Math.PI / 2;
+  havanShadow.position.y = 0.015;
+  group.add(havanShadow);
 
   const darkAshMat = new THREE.MeshStandardMaterial({
     color: 0x1c1917,
@@ -683,16 +718,33 @@ export function createAlmirah(
   const woodMat = new THREE.MeshStandardMaterial({
     map: textures.woodMap,
     bumpMap: textures.woodBump,
-    bumpScale: 0.02,
+    roughnessMap: textures.woodRoughness,
+    bumpScale: 0.024,
     roughness: 0.58,
     metalness: 0.08,
   });
 
   const brassMat = new THREE.MeshStandardMaterial({
     color: 0xc9962c,
-    roughness: 0.28,
-    metalness: 0.88,
+    roughness: 0.24,
+    metalness: 0.9,
   });
+
+  const almShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.9, 1.45),
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadowTex,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  almShadow.rotation.x = -Math.PI / 2;
+  almShadow.position.y = 0.012;
+  group.add(almShadow);
 
   const width = 1.35;
   const height = 2.25;
@@ -803,30 +855,45 @@ export function createCollectibleModel(itemId: ItemId, textures: ProceduralTextu
     emissiveIntensity: 0.35,
   });
 
-  if (itemId === 'chamber_key' || itemId === 'sanctum_key') {
+  if (itemId === 'chamber_key' || itemId === 'sanctum_key' || itemId === 'tahkhana_key') {
     const keyMat =
       itemId === 'chamber_key'
         ? brassMat
-        : new THREE.MeshStandardMaterial({
-            color: 0x94a3b8,
-            metalness: 0.9,
-            roughness: 0.32,
-            emissive: 0x1e293b,
-            emissiveIntensity: 0.45,
-          });
-    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.015, 8, 16), keyMat);
-    bow.position.x = -0.09;
+        : itemId === 'tahkhana_key'
+          ? new THREE.MeshStandardMaterial({
+              color: 0xd97706,
+              metalness: 0.82,
+              roughness: 0.42,
+              emissive: 0x451a03,
+              emissiveIntensity: 0.55,
+            })
+          : new THREE.MeshStandardMaterial({
+              color: 0x94a3b8,
+              metalness: 0.9,
+              roughness: 0.32,
+              emissive: 0x1e293b,
+              emissiveIntensity: 0.45,
+            });
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.016, 10, 18), keyMat);
+    bow.position.x = -0.095;
     group.add(bow);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.024, 10), keyMat);
+    collar.rotation.z = Math.PI / 2;
+    collar.position.x = -0.025;
+    group.add(collar);
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.2, 8), keyMat);
     shaft.rotation.z = Math.PI / 2;
     shaft.position.x = 0.04;
     group.add(shaft);
-    const bit1 = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.045, 0.016), keyMat);
-    bit1.position.set(0.1, -0.025, 0);
+    const bit1 = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.048, 0.016), keyMat);
+    bit1.position.set(0.105, -0.026, 0);
     group.add(bit1);
-    const bit2 = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.032, 0.016), keyMat);
-    bit2.position.set(0.065, -0.02, 0);
+    const bit2 = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.034, 0.016), keyMat);
+    bit2.position.set(0.068, -0.02, 0);
     group.add(bit2);
+    const bowTag = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), keyMat);
+    bowTag.position.set(-0.16, 0, 0);
+    group.add(bowTag);
   } else if (itemId === 'kalash') {
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), copperMat);
     body.scale.set(1, 0.95, 1);
@@ -955,4 +1022,368 @@ export function createBrassDiya(position: THREE.Vector3, withLight = true): {
   }
 
   return { group, light, flame };
+}
+
+export interface PlayerRig {
+  group: THREE.Group;
+  hips: THREE.Group;
+  torso: THREE.Group;
+  head: THREE.Group;
+  leftArm: THREE.Group;
+  leftForearm: THREE.Group;
+  rightArm: THREE.Group;
+  rightForearm: THREE.Group;
+  leftLeg: THREE.Group;
+  leftKnee: THREE.Group;
+  rightLeg: THREE.Group;
+  rightKnee: THREE.Group;
+  torchLensNode: THREE.Object3D;
+  torchLensMat: THREE.MeshBasicMaterial;
+  shadowPlane: THREE.Mesh;
+}
+
+/**
+ * Articulated procedural 3D playable character (faces local -Z to match camera yaw).
+ * Composite silhouette: layered heritage coat/kurta, shawl scarf, crossbody leather satchel,
+ * articulated arms/forearms, legs/knees/boots, sculpted head/hair, and hand-held brass torch.
+ */
+export function createPlayerCharacter(textures: ProceduralTextureSet): PlayerRig {
+  const group = new THREE.Group();
+
+  const coatMat = new THREE.MeshPhysicalMaterial({
+    color: 0x262934,
+    roughness: 0.78,
+    metalness: 0.04,
+    sheen: 0.35,
+    sheenColor: new THREE.Color(0x4c5468),
+    sheenRoughness: 0.7,
+  });
+
+  const coatTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x5c3c28,
+    roughness: 0.62,
+    metalness: 0.12,
+  });
+
+  const scarfMat = new THREE.MeshPhysicalMaterial({
+    color: 0x6e2626,
+    roughness: 0.88,
+    metalness: 0.02,
+    sheen: 0.4,
+    sheenColor: new THREE.Color(0x9b3e3e),
+    sheenRoughness: 0.8,
+  });
+
+  const pantsMat = new THREE.MeshStandardMaterial({
+    color: 0x191a20,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+
+  const leatherMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2619,
+    roughness: 0.46,
+    metalness: 0.12,
+  });
+
+  const skinMat = new THREE.MeshPhysicalMaterial({
+    color: 0xb98c6f,
+    roughness: 0.6,
+    metalness: 0.02,
+    sheen: 0.2,
+    sheenColor: new THREE.Color(0x8e5c42),
+    sheenRoughness: 0.75,
+  });
+
+  const hairMat = new THREE.MeshStandardMaterial({
+    color: 0x121014,
+    roughness: 0.62,
+    metalness: 0.06,
+  });
+
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xc9962c,
+    roughness: 0.25,
+    metalness: 0.9,
+  });
+
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x525761,
+    roughness: 0.34,
+    metalness: 0.86,
+  });
+
+  // Grounded contact shadow directly beneath feet
+  const shadowPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.92, 0.92),
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadowTex,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  shadowPlane.rotation.x = -Math.PI / 2;
+  shadowPlane.position.y = 0.015;
+  group.add(shadowPlane);
+
+  // Hips root (y = 0.90)
+  const hips = new THREE.Group();
+  hips.position.y = 0.90;
+  group.add(hips);
+
+  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.21), pantsMat);
+  pelvis.castShadow = true;
+  hips.add(pelvis);
+
+  // Leather belt with brass buckle
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.045, 0.225), leatherMat);
+  belt.position.y = 0.055;
+  hips.add(belt);
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.052, 0.02), brassMat);
+  buckle.position.set(0, 0.055, -0.115);
+  hips.add(buckle);
+
+  // Long coat tail hem (drapes slightly below waist for grounded silhouette)
+  const coatHemProfile = [
+    new THREE.Vector2(0.185, -0.22),
+    new THREE.Vector2(0.172, -0.06),
+    new THREE.Vector2(0.155, 0.06),
+  ];
+  const coatHem = new THREE.Mesh(new THREE.LatheGeometry(coatHemProfile, 18), coatMat);
+  coatHem.scale.set(1.12, 1, 0.78);
+  coatHem.castShadow = true;
+  coatHem.receiveShadow = true;
+  hips.add(coatHem);
+
+  // Torso group pivoted at waist (y = 0.07 above hips)
+  const torso = new THREE.Group();
+  torso.position.y = 0.07;
+  hips.add(torso);
+
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.44, 0.23), coatMat);
+  chest.position.y = 0.24;
+  chest.castShadow = true;
+  chest.receiveShadow = true;
+  torso.add(chest);
+
+  // Rounded shoulders cap
+  const shoulders = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.46, 12), coatMat);
+  shoulders.rotation.z = Math.PI / 2;
+  shoulders.scale.set(0.85, 1, 0.92);
+  shoulders.position.set(0, 0.43, 0);
+  shoulders.castShadow = true;
+  torso.add(shoulders);
+
+  // Warm leather lapels & center placket along front (-Z)
+  [-0.085, 0.085].forEach((lx) => {
+    const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.36, 0.03), coatTrimMat);
+    lapel.position.set(lx, 0.26, -0.112);
+    torso.add(lapel);
+  });
+
+  // Back center seam + stitched yoke detail (+Z faces camera!)
+  const backYoke = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.09, 0.025), coatTrimMat);
+  backYoke.position.set(0, 0.39, 0.115);
+  torso.add(backYoke);
+
+  // Crimson heritage scarf draped around neck and trailing softly down back
+  const scarfCollar = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.038, 10, 18), scarfMat);
+  scarfCollar.rotation.x = Math.PI / 2;
+  scarfCollar.position.set(0, 0.475, 0);
+  scarfCollar.castShadow = true;
+  torso.add(scarfCollar);
+
+  const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.28, 0.025), scarfMat);
+  scarfTail.position.set(-0.075, 0.35, 0.135);
+  scarfTail.rotation.x = 0.12;
+  scarfTail.rotation.z = 0.08;
+  torso.add(scarfTail);
+
+  // Crossbody leather satchel / explorer pack on back (iconic 3rd-person silhouette)
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.48, 0.26), leatherMat);
+  strap.position.set(0.02, 0.25, 0.0);
+  strap.rotation.z = 0.62;
+  torso.add(strap);
+
+  const packBody = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.11), leatherMat);
+  packBody.position.set(-0.02, 0.21, 0.155);
+  packBody.castShadow = true;
+  torso.add(packBody);
+
+  const packFlap = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.12, 0.125), coatTrimMat);
+  packFlap.position.set(-0.02, 0.275, 0.158);
+  torso.add(packFlap);
+
+  [-0.08, 0.04].forEach((bx) => {
+    const pBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.042, 0.02), brassMat);
+    pBuckle.position.set(bx, 0.21, 0.215);
+    torso.add(pBuckle);
+  });
+
+  // Head & Neck
+  const head = new THREE.Group();
+  head.position.set(0, 0.50, 0);
+  torso.add(head);
+
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.10, 12), skinMat);
+  neck.position.y = 0.03;
+  head.add(neck);
+
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.115, 20, 16), skinMat);
+  skull.scale.set(0.88, 1.06, 0.98);
+  skull.position.y = 0.165;
+  skull.castShadow = true;
+  head.add(skull);
+
+  // Subtle nose facing -Z
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.045, 8), skinMat);
+  nose.rotation.x = -Math.PI / 2;
+  nose.position.set(0, 0.155, -0.115);
+  head.add(nose);
+
+  [-0.098, 0.098].forEach((ex) => {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), skinMat);
+    ear.scale.set(0.45, 1.05, 0.7);
+    ear.position.set(ex, 0.165, 0.005);
+    head.add(ear);
+  });
+
+  // Layered dark hair crown + back volume
+  const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.122, 18, 14), hairMat);
+  hairCap.scale.set(0.92, 1.0, 1.02);
+  hairCap.position.set(0, 0.195, 0.018);
+  hairCap.castShadow = true;
+  head.add(hairCap);
+
+  const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.10, 0.09), hairMat);
+  hairBack.position.set(0, 0.125, 0.072);
+  head.add(hairBack);
+
+  // Arms helper (right arm carries detailed Brass Torch)
+  const buildArm = (side: -1 | 1) => {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.245, 0.42, 0);
+
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.048, 0.29, 12), coatMat);
+    upper.position.y = -0.145;
+    upper.castShadow = true;
+    arm.add(upper);
+
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), coatMat);
+    elbow.position.y = -0.285;
+    arm.add(elbow);
+
+    const forearm = new THREE.Group();
+    forearm.position.y = -0.285;
+    arm.add(forearm);
+
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.038, 0.24, 12), coatMat);
+    sleeve.position.y = -0.12;
+    sleeve.castShadow = true;
+    forearm.add(sleeve);
+
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.043, 0.04, 12), coatTrimMat);
+    cuff.position.y = -0.22;
+    forearm.add(cuff);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), skinMat);
+    hand.scale.set(0.85, 1.15, 0.9);
+    hand.position.y = -0.27;
+    forearm.add(hand);
+
+    return { arm, forearm };
+  };
+
+  const left = buildArm(-1);
+  const right = buildArm(1);
+  torso.add(left.arm, right.arm);
+
+  // Hand-held realistic Brass Torch / Flashlight attached to right hand facing -Z when forearm raised
+  const torchGroup = new THREE.Group();
+  torchGroup.position.set(0.015, -0.275, -0.025);
+  torchGroup.rotation.x = Math.PI / 2;
+  right.forearm.add(torchGroup);
+
+  const torchBody = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.024, 0.21, 12), steelMat);
+  torchBody.position.y = -0.04;
+  torchGroup.add(torchBody);
+
+  const torchGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.029, 0.029, 0.08, 12), leatherMat);
+  torchGrip.position.y = 0.0;
+  torchGroup.add(torchGrip);
+
+  const torchBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.028, 0.065, 14), brassMat);
+  torchBezel.position.y = -0.16;
+  torchGroup.add(torchBezel);
+
+  const torchLensMat = new THREE.MeshBasicMaterial({ color: 0xfff0cc });
+  const torchLens = new THREE.Mesh(new THREE.CircleGeometry(0.036, 14), torchLensMat);
+  torchLens.rotation.x = Math.PI / 2;
+  torchLens.position.y = -0.194;
+  torchGroup.add(torchLens);
+
+  const torchLensNode = new THREE.Object3D();
+  torchLensNode.position.set(0, -0.22, 0);
+  torchGroup.add(torchLensNode);
+
+  // Articulated Legs + Knees + Leather Boots
+  const buildLeg = (side: -1 | 1) => {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.105, -0.05, 0);
+
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.058, 0.42, 12), pantsMat);
+    thigh.position.y = -0.21;
+    thigh.castShadow = true;
+    leg.add(thigh);
+
+    const knee = new THREE.Group();
+    knee.position.y = -0.42;
+    leg.add(knee);
+
+    const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), pantsMat);
+    knee.add(kneeJoint);
+
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.044, 0.36, 12), pantsMat);
+    shin.position.y = -0.18;
+    shin.castShadow = true;
+    knee.add(shin);
+
+    const bootShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.05, 0.11, 10), leatherMat);
+    bootShaft.position.y = -0.34;
+    bootShaft.castShadow = true;
+    knee.add(bootShaft);
+
+    const bootFoot = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.075, 0.22), leatherMat);
+    bootFoot.position.set(0, -0.395, -0.045);
+    bootFoot.castShadow = true;
+    knee.add(bootFoot);
+
+    return { leg, knee };
+  };
+
+  const leftL = buildLeg(-1);
+  const rightL = buildLeg(1);
+  hips.add(leftL.leg, rightL.leg);
+
+  return {
+    group,
+    hips,
+    torso,
+    head,
+    leftArm: left.arm,
+    leftForearm: left.forearm,
+    rightArm: right.arm,
+    rightForearm: right.forearm,
+    leftLeg: leftL.leg,
+    leftKnee: leftL.knee,
+    rightLeg: rightL.leg,
+    rightKnee: rightL.knee,
+    torchLensNode,
+    torchLensMat,
+    shadowPlane,
+  };
 }
