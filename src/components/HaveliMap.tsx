@@ -31,12 +31,19 @@ function toSvgCoord(val: number): number {
   return (val + 18.5) * 10;
 }
 
+const FLOOR_SHORT: Record<FloorLevel, string> = {
+  1: '1F',
+  0: 'GF',
+  '-1': 'B1',
+};
+
 interface MinimapProps {
   hud: HudSnapshot;
   onOpenFullMap: () => void;
+  compact?: boolean;
 }
 
-export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap }) => {
+export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap, compact = false }) => {
   const floorRooms = HAVELI_ROOMS.filter((r) => r.floor === hud.currentFloor);
   const floorDoors = hud.mapDoors.filter((d) => d.floor === hud.currentFloor);
   const px = toSvgCoord(hud.playerX);
@@ -47,23 +54,37 @@ export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap }) => {
   return (
     <button
       type="button"
-      onClick={onOpenFullMap}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpenFullMap();
+      }}
       title="Open full 3-floor Haveli Map [M]"
-      className="pointer-events-auto group flex flex-col items-stretch rounded-lg border border-white/15 bg-[#0d0b0e]/92 p-2 text-left shadow-xl transition-colors hover:border-amber-500/45 cursor-pointer"
+      aria-label={`Open full Haveli Map (${floorMeta.title})`}
+      className={`pointer-events-auto group relative flex flex-col items-stretch rounded-lg border border-white/15 bg-[#0d0b0e]/85 text-left shadow-xl transition-colors hover:border-amber-500/45 cursor-pointer ${
+        compact ? 'p-1' : 'p-1.5 sm:p-2'
+      }`}
     >
-      <div className="mb-1 flex items-center justify-between gap-1.5 px-0.5 sm:mb-1.5 sm:gap-2">
-        <span className="flex items-center gap-1 text-[9px] font-semibold tracking-wider text-amber-300 uppercase sm:gap-1.5 sm:text-[10px]">
-          <Compass className="h-3 w-3 shrink-0" />
-          <span className="truncate">{floorMeta.title}</span>
+      {compact ? (
+        <span className="pointer-events-none absolute top-1.5 left-1.5 z-10 rounded bg-black/75 px-1 py-0.5 text-[8px] font-bold tracking-wider text-amber-300 leading-none">
+          {FLOOR_SHORT[hud.currentFloor]}
         </span>
-        <span className="font-mono-tabular hidden text-[10px] text-[#9E9387] group-hover:text-amber-200 sm:inline">
-          [M] Map
-        </span>
-      </div>
+      ) : (
+        <div className="mb-1 flex items-center justify-between gap-1.5 px-0.5 sm:mb-1.5 sm:gap-2">
+          <span className="flex items-center gap-1 text-[9px] font-semibold tracking-wider text-amber-300 uppercase sm:gap-1.5 sm:text-[10px]">
+            <Compass className="h-3 w-3 shrink-0" />
+            <span className="truncate">{floorMeta.title}</span>
+          </span>
+          <span className="font-mono-tabular hidden text-[10px] text-[#9E9387] group-hover:text-amber-200 sm:inline">
+            [M] Map
+          </span>
+        </div>
+      )}
 
       <svg
         viewBox="0 0 370 370"
-        className="h-24 w-24 rounded border border-white/10 bg-[#08070a] sm:h-32 sm:w-32"
+        className={`rounded border border-white/10 bg-[#08070a] ${
+          compact ? 'h-14 w-14' : 'h-20 w-20 sm:h-28 sm:w-28 lg:h-32 lg:w-32'
+        }`}
         aria-label="Haveli Minimap"
       >
         {/* Rooms on active floor */}

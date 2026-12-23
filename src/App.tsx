@@ -129,10 +129,32 @@ export function App() {
 
   const handleToggleFullscreen = useCallback(() => {
     if (!canFullscreen) return;
+    const orientation =
+      typeof screen !== 'undefined'
+        ? (screen.orientation as ScreenOrientation & {
+            lock?: (o: string) => Promise<void>;
+            unlock?: () => void;
+          })
+        : undefined;
+
     if (document.fullscreenElement) {
+      try {
+        orientation?.unlock?.();
+      } catch {
+        // Orientation unlock not supported on this device
+      }
       document.exitFullscreen().catch(() => {});
     } else {
-      document.documentElement.requestFullscreen().catch(() => {});
+      document.documentElement
+        .requestFullscreen()
+        .then(() => {
+          try {
+            orientation?.lock?.('landscape')?.catch(() => {});
+          } catch {
+            // Orientation lock not supported on this browser
+          }
+        })
+        .catch(() => {});
     }
   }, [canFullscreen]);
 
@@ -146,7 +168,7 @@ export function App() {
   }
 
   return (
-    <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#080709] select-none">
+    <div className="relative h-[100dvh] w-[100dvw] overflow-hidden bg-[#080709] select-none">
       {/* Dedicated isolated WebGL mount container */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
@@ -190,6 +212,9 @@ export function App() {
           onOpenSettings={() => setSettingsOpen(true)}
           onRestart={handleStart}
           onSaveCheckpoint={handleSaveCheckpoint}
+          isFullscreen={isFullscreen}
+          canFullscreen={canFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
         />
       )}
 

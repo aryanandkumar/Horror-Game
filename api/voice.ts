@@ -72,7 +72,7 @@ export default async function handler(req: NodeLikeReq, res: NodeLikeRes): Promi
   const style =
     typeof parsedBody.style === 'string' && parsedBody.style.trim()
       ? parsedBody.style.trim()
-      : 'Haunting, sorrowful, chilling Indian woman whispering and sobbing softly inside a dark echoing stone palace, natural emotional human breath';
+      : 'Close-mic, dry studio recording with zero echo or reverb. Cold, chilling, sorrowful Indian woman speaking softly with natural emotional breath and clear pronunciation';
 
   if (!lineId || !text) {
     res.status(400).json({ error: 'lineId and text are required' });

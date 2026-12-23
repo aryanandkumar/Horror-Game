@@ -688,8 +688,8 @@ export class ManjulikaEngine {
     this.playerPos.set(0, PLAYER_EYE_Y, 4.4);
     this.yaw = 0;
     this.bodyYaw = 0;
-    this.pitch = -0.06;
-    this.currentCamDist = this.targetCamDist;
+    this.pitch = -0.04;
+    this.currentCamDist = 0;
     this.camInitialized = false;
     this.camera.fov = 70;
     this.camera.updateProjectionMatrix();
@@ -756,8 +756,8 @@ export class ManjulikaEngine {
     this.playerPos.set(saved.playerX, saved.playerY, saved.playerZ);
     this.yaw = saved.yaw;
     this.bodyYaw = saved.yaw;
-    this.pitch = THREE.MathUtils.clamp(saved.pitch, -0.78, 0.92);
-    this.currentCamDist = this.targetCamDist;
+    this.pitch = THREE.MathUtils.clamp(saved.pitch, -1.25, 1.25);
+    this.currentCamDist = 0;
     this.camInitialized = false;
     this.camera.fov = 70;
     this.camera.updateProjectionMatrix();
@@ -979,7 +979,7 @@ export class ManjulikaEngine {
       this.yaw = base + clamped;
       this.pitch = THREE.MathUtils.clamp(this.pitch, -0.45, 0.45);
     } else {
-      this.pitch = THREE.MathUtils.clamp(this.pitch, -0.78, 0.92);
+      this.pitch = THREE.MathUtils.clamp(this.pitch, -1.25, 1.25);
     }
   }
 
@@ -1110,34 +1110,13 @@ export class ManjulikaEngine {
     }, 220);
   };
 
-  private onWheel = (e: WheelEvent) => {
-    if (this.phase !== 'playing' || this.isHiding || this.activeNote || this.mapOpen || this.talkMenuOpen) {
-      return;
-    }
-    this.targetCamDist = THREE.MathUtils.clamp(
-      this.targetCamDist + e.deltaY * 0.0022,
-      CAMERA_MIN_DIST,
-      CAMERA_MAX_DIST
-    );
+  private onWheel = (_e: WheelEvent) => {
+    // Camera is fixed at first-person eye level
   };
 
   public cycleCameraPreset(): void {
     if (this.phase !== 'playing') return;
-    if (this.cameraPreset === 'normal') {
-      this.cameraPreset = 'close';
-    } else if (this.cameraPreset === 'close') {
-      this.cameraPreset = 'wide';
-    } else {
-      this.cameraPreset = 'normal';
-    }
-    this.targetCamDist = CAMERA_PRESETS[this.cameraPreset];
-    const label =
-      this.cameraPreset === 'close'
-        ? 'Camera: Close Shoulder'
-        : this.cameraPreset === 'wide'
-          ? 'Camera: Wide Third-Person'
-          : 'Camera: Standard Third-Person';
-    this.showToast(label, 1.8);
+    this.showToast('Camera: First-Person View', 1.6);
   }
 
   private onContextLost = (e: Event) => {
@@ -1715,7 +1694,8 @@ export class ManjulikaEngine {
       return;
     }
 
-    if (this.playerRig) this.playerRig.group.visible = true;
+    // First-person perspective: hide player body and head so nothing clips into view
+    if (this.playerRig) this.playerRig.group.visible = false;
 
     const keyMoveF =
       (this.keys['KeyW'] || this.keys['ArrowUp'] ? 1 : 0) -
@@ -1818,82 +1798,14 @@ export class ManjulikaEngine {
       this.bobAmp = THREE.MathUtils.damp(this.bobAmp, 0, 10, dt);
     }
 
+    // Keep character yaw aligned with eye look direction while hidden in FPP
+    this.bodyYaw = this.yaw;
     if (this.playerRig) {
-      const rig = this.playerRig;
-      rig.group.position.set(this.playerPos.x, nextFeetY, this.playerPos.z);
-      rig.group.rotation.y = this.bodyYaw;
-
-      const strideSin = Math.sin(this.walkCycle);
-      const strideCos = Math.cos(this.walkCycle);
-      const legAmp = (0.48 + sprintBlend * 0.28) * speedNorm;
-      const armAmp = (0.42 + sprintBlend * 0.26) * speedNorm;
-
-      // Hip bounce & pelvic rotation
-      const idleBreath = Math.sin(elapsed * 2.1) * 0.012;
-      rig.hips.position.y = THREE.MathUtils.damp(
-        rig.hips.position.y,
-        0.90 + (Math.abs(strideCos) * 0.042 * speedNorm) + idleBreath * 0.35,
-        16,
-        dt
-      );
-      rig.hips.rotation.y = THREE.MathUtils.damp(rig.hips.rotation.y, -strideSin * 0.09 * speedNorm, 14, dt);
-
-      // Legs & Knees (forward swing = +X, knee bend back = -X)
-      const lSwing = strideSin * legAmp;
-      const rSwing = -strideSin * legAmp;
-      rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, lSwing, 16, dt);
-      rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, rSwing, 16, dt);
-      rig.leftKnee.rotation.x = THREE.MathUtils.damp(
-        rig.leftKnee.rotation.x,
-        -Math.max(0, Math.sin(this.walkCycle - 0.55)) * (0.62 + sprintBlend * 0.38) * speedNorm,
-        16,
-        dt
-      );
-      rig.rightKnee.rotation.x = THREE.MathUtils.damp(
-        rig.rightKnee.rotation.x,
-        -Math.max(0, Math.sin(this.walkCycle + Math.PI - 0.55)) * (0.62 + sprintBlend * 0.38) * speedNorm,
-        16,
-        dt
-      );
-
-      // Torso forward lean when sprinting + subtle counter-twist + breathing
-      const torsoLean = -(0.04 * speedNorm + sprintBlend * 0.2);
-      rig.torso.rotation.x = THREE.MathUtils.damp(rig.torso.rotation.x, torsoLean + idleBreath * 0.5, 10, dt);
-      rig.torso.rotation.y = THREE.MathUtils.damp(rig.torso.rotation.y, strideSin * 0.11 * speedNorm, 14, dt);
-
-      // Head tracks subtle camera pitch + relative aim yaw
-      const relYaw = THREE.MathUtils.clamp(
-        Math.atan2(Math.sin(this.yaw - this.bodyYaw), Math.cos(this.yaw - this.bodyYaw)),
-        -0.75,
-        0.75
-      );
-      rig.head.rotation.y = THREE.MathUtils.damp(rig.head.rotation.y, relYaw * 0.65, 12, dt);
-      rig.head.rotation.x = THREE.MathUtils.damp(rig.head.rotation.x, this.pitch * 0.45, 12, dt);
-
-      // Left arm swings opposite to left leg
-      rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, -strideSin * armAmp, 15, dt);
-      rig.leftForearm.rotation.x = THREE.MathUtils.damp(
-        rig.leftForearm.rotation.x,
-        0.18 + Math.max(0, -strideSin) * 0.35 * speedNorm + sprintBlend * 0.45,
-        14,
-        dt
-      );
-
-      // Right arm holds the Brass Torch steadily aimed forward toward camera pitch
-      const torchArmPitch = this.flashlightOn ? 0.52 + this.pitch * 0.42 : 0.12;
-      const torchForePitch = this.flashlightOn ? 0.88 + this.pitch * 0.4 : 0.22;
-      const torchBob = strideCos * 0.045 * speedNorm;
-      rig.rightArm.rotation.x = THREE.MathUtils.damp(rig.rightArm.rotation.x, torchArmPitch + torchBob, 14, dt);
-      rig.rightForearm.rotation.x = THREE.MathUtils.damp(rig.rightForearm.rotation.x, torchForePitch, 14, dt);
-
-      // Torch glowing glass feedback
-      rig.torchLensMat.color.setHex(this.flashlightOn ? 0xfff0cc : 0x2c2a2e);
-
-      // Ensure transforms update before reading world-space torch lens position
-      rig.group.updateMatrixWorld(true);
+      this.playerRig.group.position.set(this.playerPos.x, nextFeetY, this.playerPos.z);
+      this.playerRig.group.rotation.y = this.bodyYaw;
     }
 
-    // Over-the-shoulder Third-Person Camera with Raycast + AABB Wall/Corridor Collision
+    // First-Person Eye-Level Camera
     _camForward.set(
       -Math.sin(this.yaw) * Math.cos(this.pitch),
       Math.sin(this.pitch),
@@ -1901,53 +1813,29 @@ export class ManjulikaEngine {
     ).normalize();
     _camRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
-    // Smooth camera follow pivot at player's upper-shoulder level
-    _camPivot.set(this.playerPos.x, nextFeetY + 1.48, this.playerPos.z);
+    // Anchor camera at player eye height with smooth vertical damping for stairs
+    const floorBaseY = getFloorFromY(nextFeetY) * FLOOR_HEIGHT;
+    const targetEyeY = THREE.MathUtils.clamp(nextFeetY + PLAYER_EYE_Y, nextFeetY + 0.5, floorBaseY + 3.85);
+    _camPivot.set(this.playerPos.x, targetEyeY, this.playerPos.z);
     if (!this.camInitialized) {
       this.smoothPivot.copy(_camPivot);
-    } else {
-      this.smoothPivot.x = THREE.MathUtils.damp(this.smoothPivot.x, _camPivot.x, 14, dt);
-      this.smoothPivot.y = THREE.MathUtils.damp(this.smoothPivot.y, _camPivot.y, 14, dt);
-      this.smoothPivot.z = THREE.MathUtils.damp(this.smoothPivot.z, _camPivot.z, 14, dt);
-    }
-
-    // Collapse shoulder offset safely if player hugs a right-side wall
-    const desiredShoulder = 0.44;
-    const safeShoulder = this.computeSafeCameraBoom(this.smoothPivot, _camRight, desiredShoulder);
-    _shoulderPivot.copy(this.smoothPivot).addScaledVector(_camRight, Math.min(desiredShoulder, safeShoulder));
-
-    // Cast backward boom vector to keep camera strictly inside walls & corridors
-    _rayDir.copy(_camForward).negate();
-    const safeDist = this.computeSafeCameraBoom(_shoulderPivot, _rayDir, this.targetCamDist);
-
-    // Pull IN instantly when hitting a wall; ease OUT smoothly when space opens up
-    if (safeDist < this.currentCamDist) {
-      this.currentCamDist = safeDist;
-    } else {
-      this.currentCamDist = THREE.MathUtils.damp(this.currentCamDist, safeDist, 6.5, dt);
-    }
-
-    _camDesired.copy(_shoulderPivot).addScaledVector(_rayDir, this.currentCamDist);
-
-    // Keep camera vertically clamped strictly inside current floor envelope
-    const floorBaseY = getFloorFromY(nextFeetY) * FLOOR_HEIGHT;
-    _camDesired.y = THREE.MathUtils.clamp(_camDesired.y, nextFeetY + 0.36, floorBaseY + 3.9);
-
-    if (!this.camInitialized) {
-      this.smoothCamPos.copy(_camDesired);
+      this.smoothCamPos.copy(_camPivot);
       this.camInitialized = true;
     } else {
-      const followRate = safeDist < this.currentCamDist + 0.05 ? 28 : 16;
-      this.smoothCamPos.x = THREE.MathUtils.damp(this.smoothCamPos.x, _camDesired.x, followRate, dt);
-      this.smoothCamPos.y = THREE.MathUtils.damp(this.smoothCamPos.y, _camDesired.y, followRate, dt);
-      this.smoothCamPos.z = THREE.MathUtils.damp(this.smoothCamPos.z, _camDesired.z, followRate, dt);
+      this.smoothPivot.x = _camPivot.x;
+      this.smoothPivot.y = THREE.MathUtils.damp(this.smoothPivot.y, _camPivot.y, 18, dt);
+      this.smoothPivot.z = _camPivot.z;
+      this.smoothCamPos.copy(this.smoothPivot);
     }
 
-    // Subtle terror camera tremble when Manjulika is very close
+    this.currentCamDist = 0;
+
+    // Subtle terror camera tremble when Manjulika is very close + natural head bob
     const shake = this.dangerLevel > 0.6 ? (this.dangerLevel - 0.6) * 0.012 : 0;
+    const bobOffsetY = Math.sin(this.headBobPhase) * this.bobAmp * 0.85;
     this.camera.position.set(
       this.smoothCamPos.x,
-      this.smoothCamPos.y + Math.sin(this.headBobPhase) * this.bobAmp * 0.35,
+      THREE.MathUtils.clamp(this.smoothCamPos.y + bobOffsetY, nextFeetY + 0.5, floorBaseY + 3.85),
       this.smoothCamPos.z
     );
     this.camera.rotation.set(
@@ -1964,19 +1852,20 @@ export class ManjulikaEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // World-space Brass Torch light positioned right at character's hand & aimed along reticle direction
-    if (this.playerRig) {
-      this.playerRig.torchLensNode.getWorldPosition(_torchPos);
-    } else {
-      _torchPos.copy(_shoulderPivot);
-    }
+    // First-person handheld torch light anchored slightly below-right of the eyes (strictly within PLAYER_RADIUS)
+    _torchPos
+      .copy(this.camera.position)
+      .addScaledVector(_camRight, 0.16)
+      .addScaledVector(_camForward, 0.12);
+    _torchPos.y -= 0.16;
+
     const targetSwayX = Math.cos(this.headBobPhase * 0.5) * 0.06 * (this.bobAmp / 0.032);
     const targetSwayY = Math.sin(this.headBobPhase) * 0.045 * (this.bobAmp / 0.032);
     this.flashlightSwayX = THREE.MathUtils.damp(this.flashlightSwayX, targetSwayX, 11, dt);
     this.flashlightSwayY = THREE.MathUtils.damp(this.flashlightSwayY, targetSwayY, 11, dt);
 
     _torchAim
-      .copy(_shoulderPivot)
+      .copy(this.camera.position)
       .addScaledVector(_camForward, 12)
       .addScaledVector(_camRight, this.flashlightSwayX);
     _torchAim.y += this.flashlightSwayY;
@@ -1984,7 +1873,7 @@ export class ManjulikaEngine {
     this.flashlight.position.copy(_torchPos);
     this.flashlightTarget.position.copy(_torchAim);
 
-    this.flashlightBounce.position.copy(_torchPos).addScaledVector(_camForward, 0.45);
+    this.flashlightBounce.position.copy(_torchPos).addScaledVector(_camForward, 0.35);
 
     // Flashlight intensity, bounce fill & eerie flicker near Manjulika
     let targetFlash = this.flashlightOn ? 5.2 : 0;
@@ -2052,9 +1941,9 @@ export class ManjulikaEngine {
       return;
     }
 
-    // Third-person interaction raycast along reticle, constrained to character reach
+    // First-person interaction raycast straight from eye reticle
     this.raycaster.setFromCamera(this.centerNDC, this.camera);
-    this.raycaster.far = this.currentCamDist + 3.4;
+    this.raycaster.far = 3.55;
     const rawHits = this.raycaster.intersectObjects(this.interactableMeshes, false);
 
     const feetY = this.playerPos.y - PLAYER_EYE_Y;
@@ -2444,10 +2333,10 @@ export class ManjulikaEngine {
         this.playerVelZ = 0;
         this.yaw = 0;
         this.bodyYaw = 0;
-        this.pitch = -0.06;
-        this.currentCamDist = this.targetCamDist;
+        this.pitch = -0.04;
+        this.currentCamDist = 0;
         this.camInitialized = false;
-        if (this.playerRig) this.playerRig.group.visible = true;
+        if (this.playerRig) this.playerRig.group.visible = false;
         this.aiState = 'patrol';
         this.currentWaypointId = 8;
         this.targetWaypointId = 6;
