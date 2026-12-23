@@ -36,6 +36,7 @@ interface GameHUDProps {
   onTouchSprint: (active: boolean) => void;
   onToggleFlashlight: () => void;
   onDropItem: () => void;
+  onCycleCamera: () => void;
   onOpenSettings: () => void;
   onRestart: () => void;
   onSaveCheckpoint: () => void;
@@ -91,6 +92,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onTouchSprint,
   onToggleFlashlight,
   onDropItem,
+  onCycleCamera,
   onOpenSettings,
   onRestart,
   onSaveCheckpoint,
@@ -137,6 +139,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           onInteract={onInteractClick}
           onToggleFlashlight={onToggleFlashlight}
           onDropItem={onDropItem}
+          onCycleInventory={() => onSelectSlot((hud.selectedSlot + 1) % 3)}
+          onCycleCamera={onCycleCamera}
           onToggleMap={onToggleMap}
           onToggleTalkMenu={onToggleTalkMenu}
         />
@@ -464,21 +468,39 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Pause Overlay */}
       {hud.phase === 'paused' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-6">
-          <div className="w-full max-w-md rounded-xl border border-white/12 bg-[#110e12] p-8 text-[#EAE2D6] shadow-2xl">
-            <h2 className="font-display text-3xl font-bold text-[#F5EFE6]">Game Paused</h2>
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4 sm:p-6"
+          style={{
+            paddingTop: 'max(12px, env(safe-area-inset-top))',
+            paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
+          }}
+        >
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-white/12 bg-[#110e12] p-6 text-[#EAE2D6] shadow-2xl sm:p-8">
+            <h2 className="font-display text-2xl font-bold text-[#F5EFE6] sm:text-3xl">Game Paused</h2>
             <p className="mt-2 text-sm text-[#A3988C]">
               Relics offered: {hud.placedRelics.length} of 4 · Prana remaining: {hud.prana}
             </p>
 
-            <div className="mt-6 space-y-2 border-y border-white/10 py-4 text-xs text-[#C7BDB0]">
-              <p>WASD / Arrow Keys — Move & Turn</p>
-              <p>Mouse / Drag — Look Around</p>
-              <p>Shift — Sprint (Attracts Manjulika)</p>
-              <p>E — Open Doors, Pick Up Relics, Hide in Almirahs, Offer at Havan Kund</p>
-              <p>F — Toggle Torch · M — 3-Floor Haveli Map · V — Talk to Manjulika</p>
-              <p>C / Mouse Scroll — Camera Distance (Close / Normal / Wide)</p>
-              <p>1 / 2 / 3 — Select Inventory Slot · G — Drop Item</p>
+            <div className="mt-5 space-y-1.5 border-y border-white/10 py-4 text-xs text-[#C7BDB0] sm:mt-6 sm:space-y-2">
+              {isTouchDevice ? (
+                <>
+                  <p>Left Joystick — Walk, Strafe &amp; Move Diagonally</p>
+                  <p>Swipe Right / Screen — Rotate Third-Person Camera</p>
+                  <p>Run — Toggle Sprint (Attracts Manjulika)</p>
+                  <p>Use / Pick Up — Doors, Relics, Almirahs &amp; Havan Kund</p>
+                  <p>Torch / Cam / Map / Bag / Talk — Quick Action Buttons</p>
+                </>
+              ) : (
+                <>
+                  <p>WASD / Arrow Keys — Move &amp; Turn</p>
+                  <p>Mouse / Drag — Look Around</p>
+                  <p>Shift — Sprint (Attracts Manjulika)</p>
+                  <p>E — Open Doors, Pick Up Relics, Hide in Almirahs, Offer at Havan Kund</p>
+                  <p>F — Toggle Torch · M — 3-Floor Haveli Map · V — Talk to Manjulika</p>
+                  <p>C / Mouse Scroll — Camera Distance (Close / Normal / Wide)</p>
+                  <p>1 / 2 / 3 — Select Inventory Slot · G — Drop Item</p>
+                </>
+              )}
             </div>
 
             <div className="mt-6 flex flex-col gap-2.5">

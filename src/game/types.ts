@@ -11,7 +11,7 @@ export type Difficulty = 'normal' | 'nightmare';
 
 export type FloorLevel = -1 | 0 | 1;
 
-export type GraphicsQuality = 'balanced' | 'high';
+export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export interface GameSettings {
   masterVolume: number;
@@ -20,6 +20,8 @@ export interface GameSettings {
   sfxVolume: number;
   muted: boolean;
   mouseSensitivity: number;
+  touchSensitivity: number;
+  joystickSensitivity: number;
   quality: GraphicsQuality;
 }
 
@@ -30,7 +32,9 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   sfxVolume: 0.85,
   muted: false,
   mouseSensitivity: 1.0,
-  quality: 'high',
+  touchSensitivity: 1.0,
+  joystickSensitivity: 1.0,
+  quality: 'medium',
 };
 
 export interface SaveSummary {
@@ -203,4 +207,5 @@ export interface HudSnapshot {
   settings: GameSettings;
   difficulty: Difficulty;
   saveSummary: SaveSummary | null;
+  webglLost?: boolean;
 }

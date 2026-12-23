@@ -58,11 +58,41 @@ interface CheckpointData {
   savedAt: number;
 }
 
-function loadSavedSettings(): GameSettings {
+function detectRecommendedQuality(isSoftwareGl: boolean): GraphicsQuality {
+  if (isSoftwareGl || typeof window === 'undefined') return 'low';
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const cores = nav.hardwareConcurrency ?? 4;
+  const memory = nav.deviceMemory ?? 4;
+  const isCoarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const minDim = Math.min(window.innerWidth || 800, window.innerHeight || 600);
+  const maxDim = Math.max(window.innerWidth || 800, window.innerHeight || 600);
+
+  let score = 0;
+  if (cores >= 8) score += 2;
+  else if (cores >= 4) score += 1;
+  if (memory >= 8) score += 2;
+  else if (memory >= 4) score += 1;
+  if (!isCoarse) score += 2;
+  else if (maxDim >= 1024) score += 1; // Tablets generally have stronger GPUs than compact phones
+  if (minDim < 420 && memory <= 3) score -= 1;
+
+  if (score >= 5) return 'high';
+  if (score >= 2) return 'medium';
+  return 'low';
+}
+
+function loadSavedSettings(isSoftwareGl: boolean): GameSettings {
+  const recommended = detectRecommendedQuality(isSoftwareGl);
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_GAME_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    if (!raw) return { ...DEFAULT_GAME_SETTINGS, quality: recommended };
+    const parsed = JSON.parse(raw) as Partial<GameSettings> & { quality?: string };
+    let quality: GraphicsQuality = recommended;
+    if (parsed.quality === 'low' || parsed.quality === 'medium' || parsed.quality === 'high') {
+      quality = parsed.quality;
+    } else if (parsed.quality === 'balanced') {
+      quality = 'medium';
+    }
     return {
       masterVolume:
         typeof parsed.masterVolume === 'number'
@@ -85,10 +115,18 @@ function loadSavedSettings(): GameSettings {
         typeof parsed.mouseSensitivity === 'number'
           ? THREE.MathUtils.clamp(parsed.mouseSensitivity, 0.4, 2.2)
           : DEFAULT_GAME_SETTINGS.mouseSensitivity,
-      quality: parsed.quality === 'balanced' ? 'balanced' : 'high',
+      touchSensitivity:
+        typeof parsed.touchSensitivity === 'number'
+          ? THREE.MathUtils.clamp(parsed.touchSensitivity, 0.4, 2.2)
+          : DEFAULT_GAME_SETTINGS.touchSensitivity,
+      joystickSensitivity:
+        typeof parsed.joystickSensitivity === 'number'
+          ? THREE.MathUtils.clamp(parsed.joystickSensitivity, 0.5, 1.8)
+          : DEFAULT_GAME_SETTINGS.joystickSensitivity,
+      quality,
     };
   } catch {
-    return { ...DEFAULT_GAME_SETTINGS };
+    return { ...DEFAULT_GAME_SETTINGS, quality: recommended };
   }
 }
 
@@ -177,6 +215,8 @@ const PLAYER_RADIUS = 0.38;
 const WALK_SPEED = 3.25;
 const SPRINT_SPEED = 5.35;
 const GRAVITY = 18.5;
+const FIXED_DT = 1 / 60;
+const MAX_PHYSICS_STEPS = 4;
 const CAMERA_MIN_DIST = 1.45;
 const CAMERA_MAX_DIST = 3.85;
 const CAMERA_PRESETS: Record<'close' | 'normal' | 'wide', number> = {
@@ -240,6 +280,15 @@ export class ManjulikaEngine {
 
   private frameId = 0;
   private disposed = false;
+  private webglLost = false;
+  private isPageHidden = false;
+  private physicsAccumulator = 0;
+  private orientationTimer: number | null = null;
+  private dustTotalCount = 0;
+  private emberTotalCount = 0;
+  private activeDustCount = 0;
+  private activeEmberCount = 0;
+  private diyaLightsEnabled = true;
   private clock = new THREE.Clock();
 
   // Game State
@@ -325,7 +374,7 @@ export class ManjulikaEngine {
     this.isTouchDevice =
       typeof window !== 'undefined' &&
       (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
-    this.settings = loadSavedSettings();
+    this.settings = loadSavedSettings(this.isSoftwareGl);
     this.saveSummary = summarizeCheckpoint(loadCheckpointData());
     this.audio = new HorrorAudioEngine();
     this.audio.setVolumes({
@@ -344,7 +393,6 @@ export class ManjulikaEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.22;
-    this.applyQualitySettings(this.settings.quality);
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
 
@@ -448,6 +496,13 @@ export class ManjulikaEngine {
     this.world = buildHaveliWorld(this.textures);
     this.scene.add(this.world.root);
 
+    const dustAttr = this.world.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const emberAttr = this.world.emberPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    this.dustTotalCount = dustAttr.count;
+    this.emberTotalCount = emberAttr.count;
+    this.activeDustCount = this.dustTotalCount;
+    this.activeEmberCount = this.emberTotalCount;
+
     this.manjulika = createManjulikaModel(this.textures);
     this.scene.add(this.manjulika.group);
 
@@ -485,21 +540,52 @@ export class ManjulikaEngine {
 
   private applyQualitySettings(quality: GraphicsQuality): void {
     const dustMat = this.world?.dustPoints.material as THREE.PointsMaterial | undefined;
-    if (this.isSoftwareGl) {
+    const emberMat = this.world?.emberPoints.material as THREE.PointsMaterial | undefined;
+
+    if (this.isSoftwareGl || quality === 'low') {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
+      this.renderer.toneMappingExposure = 1.28;
       if (this.flashlight) this.flashlight.castShadow = false;
-      if (dustMat) dustMat.opacity = 0.35;
-      return;
+      if (this.moonFill) this.moonFill.intensity = 0.68;
+      this.diyaLightsEnabled = false;
+      this.activeDustCount = Math.floor(this.dustTotalCount * 0.25);
+      this.activeEmberCount = Math.floor(this.emberTotalCount * 0.45);
+      if (dustMat) dustMat.opacity = 0.28;
+      if (emberMat) emberMat.opacity = 0.65;
+    } else if (quality === 'medium') {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
+      this.renderer.shadowMap.enabled = false;
+      this.renderer.toneMappingExposure = 1.24;
+      if (this.flashlight) this.flashlight.castShadow = false;
+      if (this.moonFill) this.moonFill.intensity = 0.60;
+      this.diyaLightsEnabled = true;
+      this.activeDustCount = Math.floor(this.dustTotalCount * 0.65);
+      this.activeEmberCount = Math.floor(this.emberTotalCount * 0.78);
+      if (dustMat) dustMat.opacity = 0.44;
+      if (emberMat) emberMat.opacity = 0.85;
+    } else {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.toneMappingExposure = 1.22;
+      if (this.flashlight) this.flashlight.castShadow = true;
+      if (this.moonFill) this.moonFill.intensity = 0.56;
+      this.diyaLightsEnabled = true;
+      this.activeDustCount = this.dustTotalCount;
+      this.activeEmberCount = this.emberTotalCount;
+      if (dustMat) dustMat.opacity = 0.58;
+      if (emberMat) emberMat.opacity = 0.95;
     }
-    const maxRatio = quality === 'high' ? 2 : 1.25;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxRatio));
-    this.renderer.shadowMap.enabled = quality === 'high';
-    if (this.flashlight) {
-      this.flashlight.castShadow = quality === 'high';
+
+    if (this.world) {
+      this.world.dustPoints.geometry.setDrawRange(0, this.activeDustCount);
+      this.world.emberPoints.geometry.setDrawRange(0, this.activeEmberCount);
+      for (const d of this.world.diyaFlames) {
+        if (d.light) d.light.visible = this.diyaLightsEnabled;
+      }
     }
-    if (dustMat) {
-      dustMat.opacity = quality === 'high' ? 0.58 : 0.34;
+    if (this.camera) {
+      this.onResize();
     }
   }
 
@@ -879,7 +965,10 @@ export class ManjulikaEngine {
   public addLookDelta(dx: number, dy: number): void {
     if (this.phase !== 'playing' || this.activeNote || this.mapOpen || this.talkMenuOpen) return;
     const baseSens = this.isTouchDevice ? 0.0052 : 0.0022;
-    const sensitivity = baseSens * this.settings.mouseSensitivity;
+    const userSens = this.isTouchDevice
+      ? this.settings.touchSensitivity
+      : this.settings.mouseSensitivity;
+    const sensitivity = baseSens * userSens;
     this.yaw -= dx * sensitivity;
     this.pitch -= dy * sensitivity;
 
@@ -890,7 +979,7 @@ export class ManjulikaEngine {
       this.yaw = base + clamped;
       this.pitch = THREE.MathUtils.clamp(this.pitch, -0.45, 0.45);
     } else {
-      this.pitch = THREE.MathUtils.clamp(this.pitch, -1.35, 1.35);
+      this.pitch = THREE.MathUtils.clamp(this.pitch, -0.78, 0.92);
     }
   }
 
@@ -926,10 +1015,15 @@ export class ManjulikaEngine {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onOrientationChange);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('pagehide', this.onPageHide);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('mousemove', this.onMouseMove);
+    document.addEventListener('touchstart', this.onTouchWakeAudio, { passive: true });
 
     const canvas = this.renderer.domElement;
     canvas.addEventListener('mousedown', this.onCanvasMouseDown);
@@ -941,10 +1035,15 @@ export class ManjulikaEngine {
 
   private unbindEvents(): void {
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onOrientationChange);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('pagehide', this.onPageHide);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener('touchstart', this.onTouchWakeAudio);
 
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('mousedown', this.onCanvasMouseDown);
@@ -953,6 +1052,63 @@ export class ManjulikaEngine {
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
     canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
   }
+
+  private onTouchWakeAudio = () => {
+    if (this.phase === 'playing') {
+      this.audio.resumeFromBackground();
+    }
+  };
+
+  private onWindowBlur = () => {
+    // Prevent stuck keys or movement when switching apps/windows
+    this.keys = {};
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
+  };
+
+  private onPageHide = () => {
+    if (this.phase === 'playing') {
+      this.saveCheckpoint();
+    }
+    this.audio.suspendForBackground();
+  };
+
+  private onVisibilityChange = () => {
+    if (document.hidden) {
+      this.isPageHidden = true;
+      this.onWindowBlur();
+      if (this.phase === 'playing') {
+        this.saveCheckpoint();
+      }
+      this.audio.suspendForBackground();
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+    } else {
+      this.isPageHidden = false;
+      this.clock.getDelta(); // Flush huge background delta spike
+      this.physicsAccumulator = 0;
+      this.onResize();
+      if (this.phase === 'playing' || this.phase === 'menu') {
+        this.audio.resumeFromBackground();
+      }
+      if (!this.disposed && !this.webglLost) {
+        this.tick();
+      }
+    }
+  };
+
+  private onOrientationChange = () => {
+    this.onResize();
+    if (this.orientationTimer !== null) {
+      window.clearTimeout(this.orientationTimer);
+    }
+    // Re-measure after mobile browser chrome settles post-rotation
+    this.orientationTimer = window.setTimeout(() => {
+      this.orientationTimer = null;
+      if (!this.disposed) this.onResize();
+    }, 220);
+  };
 
   private onWheel = (e: WheelEvent) => {
     if (this.phase !== 'playing' || this.isHiding || this.activeNote || this.mapOpen || this.talkMenuOpen) {
@@ -986,15 +1142,33 @@ export class ManjulikaEngine {
 
   private onContextLost = (e: Event) => {
     e.preventDefault();
+    this.webglLost = true;
+    this.onWindowBlur();
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.emitHud(true);
   };
 
   private onContextRestored = () => {
+    this.webglLost = false;
     this.rebuildWorld();
+    this.applyQualitySettings(this.settings.quality);
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+    this.clock.getDelta();
+    this.physicsAccumulator = 0;
+    this.emitHud(true);
+    if (!this.disposed && !this.isPageHidden) {
+      this.tick();
+    }
   };
 
   private onResize = () => {
+    if (!this.camera || !this.renderer) return;
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+    if (w <= 0 || h <= 0) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -1375,7 +1549,7 @@ export class ManjulikaEngine {
   }
 
   private tick = () => {
-    if (this.disposed) return;
+    if (this.disposed || this.webglLost || this.isPageHidden) return;
 
     const dt = Math.min(this.clock.getDelta(), 0.08);
     const elapsed = this.clock.getElapsedTime();
@@ -1392,9 +1566,14 @@ export class ManjulikaEngine {
         if (this.voiceSubtitleTimer <= 0) this.voiceSubtitle = null;
       }
 
-      this.updatePlayer(dt, elapsed);
+      // Fixed 60Hz physics accumulator for deterministic movement & collisions across 30/60/90/120Hz devices
+      this.physicsAccumulator = Math.min(this.physicsAccumulator + dt, FIXED_DT * MAX_PHYSICS_STEPS);
+      while (this.physicsAccumulator >= FIXED_DT) {
+        this.updatePlayer(FIXED_DT, elapsed);
+        this.updateManjulikaAI(FIXED_DT, elapsed);
+        this.physicsAccumulator -= FIXED_DT;
+      }
       this.updateInteractionRaycast();
-      this.updateManjulikaAI(dt, elapsed);
       const currFloor = getFloorFromY(this.playerPos.y - PLAYER_EYE_Y);
       this.audio.updateAmbience(elapsed, this.dangerLevel, currFloor);
     } else if (this.phase === 'jumpscare') {
@@ -1543,8 +1722,9 @@ export class ManjulikaEngine {
       (this.keys['KeyS'] || this.keys['ArrowDown'] ? 1 : 0);
     const keyMoveR = (this.keys['KeyD'] ? 1 : 0) - (this.keys['KeyA'] ? 1 : 0);
 
-    const moveF = THREE.MathUtils.clamp(keyMoveF + this.touchMoveY, -1, 1);
-    const moveR = THREE.MathUtils.clamp(keyMoveR + this.touchMoveX, -1, 1);
+    const joyScale = this.settings.joystickSensitivity;
+    const moveF = THREE.MathUtils.clamp(keyMoveF + this.touchMoveY * joyScale, -1, 1);
+    const moveR = THREE.MathUtils.clamp(keyMoveR + this.touchMoveX * joyScale, -1, 1);
     const isMovingInput = Math.abs(moveF) > 0.08 || Math.abs(moveR) > 0.08;
 
     const wantsSprint =
@@ -2345,26 +2525,28 @@ export class ManjulikaEngine {
       bell.pivot.rotation.x = Math.cos(elapsed * 0.8 + bell.phase) * 0.02 * draftBoost;
     }
 
-    // Gently drift dust motes & rise Havan embers
+    // Gently drift only the active particle slice (scales CPU cost cleanly on Low/Medium/High quality)
     const dustAttr = this.world.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < dustAttr.count; i++) {
+    const dustLimit = Math.min(this.activeDustCount, dustAttr.count);
+    for (let i = 0; i < dustLimit; i++) {
       let y = dustAttr.getY(i) + dt * 0.035;
       const baseFloor = i % 5 === 0 ? FLOOR_HEIGHT : i % 5 === 1 ? -FLOOR_HEIGHT : 0;
       if (y > baseFloor + 3.85) y = baseFloor + 0.35;
       dustAttr.setY(i, y);
     }
-    dustAttr.needsUpdate = true;
+    dustAttr.needsUpdate = dustLimit > 0;
 
     const emberAttr = this.world.emberPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const emberLimit = Math.min(this.activeEmberCount, emberAttr.count);
     const emberSpeed = this.phase === 'victory' ? 2.4 : 0.65 + this.placedRelics.length * 0.25;
-    for (let i = 0; i < emberAttr.count; i++) {
+    for (let i = 0; i < emberLimit; i++) {
       let y = emberAttr.getY(i) + dt * emberSpeed;
       if (y > 3.6) y = 0.45;
       const x = emberAttr.getX(i) + Math.sin(elapsed * 2 + i) * dt * 0.14;
       const z = emberAttr.getZ(i) + Math.cos(elapsed * 1.8 + i) * dt * 0.14;
       emberAttr.setXYZ(i, x, y, z);
     }
-    emberAttr.needsUpdate = true;
+    emberAttr.needsUpdate = emberLimit > 0;
 
     // Eerie subtle fog thickening & crimson tint when Manjulika draws near
     const fog = this.scene.fog as THREE.FogExp2 | null;
@@ -2377,12 +2559,12 @@ export class ManjulikaEngine {
       fog.color.setRGB(r, g, b);
     }
 
-    // Flicker Oil Diyas & Havan Fire
+    // Flicker Oil Diyas & Havan Fire (skip point light intensity updates when lights are off on Low tier)
     for (const d of this.world.diyaFlames) {
       const flicker =
         0.88 + Math.sin(elapsed * 11 + d.phase) * 0.14 + Math.cos(elapsed * 19 + d.phase) * 0.08;
       d.flame.scale.set(1, flicker, 1);
-      if (d.light) d.light.intensity = 1.65 * flicker;
+      if (d.light && this.diyaLightsEnabled) d.light.intensity = 1.65 * flicker;
     }
 
     if (this.phase !== 'victory') {
@@ -2441,6 +2623,7 @@ export class ManjulikaEngine {
       settings: { ...this.settings },
       difficulty: this.difficulty,
       saveSummary: this.saveSummary,
+      webglLost: this.webglLost,
     });
   }
 
@@ -2448,6 +2631,10 @@ export class ManjulikaEngine {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    if (this.orientationTimer !== null) {
+      window.clearTimeout(this.orientationTimer);
+      this.orientationTimer = null;
+    }
     this.unbindEvents();
     if (this.world) this.disposeObject3D(this.world.root);
     if (this.manjulika) this.disposeObject3D(this.manjulika.group);

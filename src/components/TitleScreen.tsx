@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Flame, KeyRound, EyeOff, Settings, Volume2, VolumeX } from 'lucide-react';
+import { Flame, HelpCircle, KeyRound, EyeOff, Settings, Volume2, VolumeX, X } from 'lucide-react';
 import { Difficulty, FloorLevel, SaveSummary } from '../game/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TitleScreenProps {
   difficulty: Difficulty;
@@ -36,6 +37,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenSettings,
 }) => {
   const [imgError, setImgError] = useState(false);
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-between bg-[#080709] text-[#EAE2D6]">
@@ -62,13 +64,29 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div className="absolute inset-0 bg-gradient-to-t from-[#080709] via-transparent to-[#080709]/60" />
       </div>
 
-      {/* Top-Right Utility Actions: Settings & Mute */}
-      <div className="absolute top-4 right-4 z-20 flex items-center gap-2 sm:top-6 sm:right-6">
+      {/* Top-Right Utility Actions: Install, Instructions, Settings & Mute */}
+      <div
+        className="absolute z-20 flex items-center gap-1.5 sm:gap-2"
+        style={{
+          top: 'max(14px, env(safe-area-inset-top))',
+          right: 'max(14px, env(safe-area-inset-right))',
+        }}
+      >
+        <PWAInstallButton />
+        <button
+          type="button"
+          onClick={() => setInstructionsOpen(true)}
+          aria-label="How to play"
+          className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#120f12]/90 px-3 py-2 text-xs font-medium text-[#EAE2D6] transition-colors hover:border-amber-500/40 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer sm:px-3.5 sm:text-sm"
+        >
+          <HelpCircle className="h-4 w-4 text-amber-400" />
+          <span className="hidden sm:inline">Instructions</span>
+        </button>
         <button
           type="button"
           onClick={onOpenSettings}
           aria-label="Open settings"
-          className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#120f12]/90 px-3 py-2 text-xs font-medium text-[#EAE2D6] transition-colors hover:border-amber-500/40 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer sm:px-4 sm:text-sm"
+          className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#120f12]/90 px-3 py-2 text-xs font-medium text-[#EAE2D6] transition-colors hover:border-amber-500/40 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer sm:px-3.5 sm:text-sm"
         >
           <Settings className="h-4 w-4 text-amber-400" />
           <span className="hidden sm:inline">Settings</span>
@@ -77,7 +95,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           type="button"
           onClick={onToggleMute}
           aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-          className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#120f12]/90 px-3 py-2 text-xs font-medium text-[#EAE2D6] transition-colors hover:border-amber-500/40 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer sm:px-4 sm:text-sm"
+          className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#120f12]/90 px-3 py-2 text-xs font-medium text-[#EAE2D6] transition-colors hover:border-amber-500/40 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer sm:px-3.5 sm:text-sm"
         >
           {muted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4 text-amber-400" />}
           <span className="hidden sm:inline">{muted ? 'Audio Muted' : 'Audio On'}</span>
@@ -85,7 +103,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       </div>
 
       {/* Main Left Editorial Column */}
-      <div className="relative z-10 flex h-full w-full max-w-2xl flex-col justify-start overflow-y-auto px-5 py-16 sm:justify-center sm:px-14 sm:py-12 lg:px-20">
+      <div
+        className="relative z-10 flex h-full w-full max-w-2xl flex-col justify-start overflow-y-auto px-5 py-16 sm:justify-center sm:px-14 sm:py-12 lg:px-20"
+        style={{
+          paddingLeft: 'max(20px, env(safe-area-inset-left))',
+          paddingBottom: 'max(28px, env(safe-area-inset-bottom))',
+        }}
+      >
         <p className="mb-3 text-xs font-medium tracking-[0.22em] text-amber-400/90 uppercase">
           Rajgarh Haveli · Third-Person Survival Horror
         </p>
@@ -211,6 +235,80 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <span>V — Talk to Manjulika</span>
         </div>
       </div>
+
+      {/* Cross-Platform Instructions Modal */}
+      {instructionsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 sm:p-6"
+          style={{
+            paddingTop: 'max(14px, env(safe-area-inset-top))',
+            paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
+          }}
+        >
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-amber-500/30 bg-[#120e12] p-6 text-[#EAE2D6] shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display text-2xl font-bold text-[#F5EFE6]">How to Play</h2>
+                <p className="mt-0.5 text-xs text-[#9E9387]">
+                  Survive all 3 floors of Rajgarh Haveli on phone, tablet, or desktop.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInstructionsOpen(false)}
+                aria-label="Close instructions"
+                className="rounded-lg border border-white/12 p-2 text-[#A89E92] hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4 text-xs leading-relaxed text-[#C7BDB0]">
+              <div>
+                <p className="font-semibold tracking-wider text-amber-300 uppercase">Objective</p>
+                <p className="mt-1">
+                  Find keys to unlock chambers across the Ground Floor, First Floor, and Basement. Gather all 4 sacred relics (Kalash, Sindoor, Rudraksha, Tantra Granth), offer them at the Central Aangan Havan Kund, and ignite the ritual to banish Manjulika.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 border-t border-white/10 pt-4 sm:grid-cols-2">
+                <div>
+                  <p className="font-semibold tracking-wider text-amber-300 uppercase">Mobile &amp; Tablet</p>
+                  <ul className="mt-1.5 space-y-1">
+                    <li>Lower-left Joystick — Move</li>
+                    <li>Swipe Screen — Rotate Camera</li>
+                    <li>Run / Torch / Cam — Action Cluster</li>
+                    <li>Use / Pick Up — Context Button</li>
+                    <li>Bag / Drop — Manage 3 Slots</li>
+                    <li>Map / Talk — Blueprint &amp; Voice</li>
+                  </ul>
+                </div>
+                <div>
+                  <p className="font-semibold tracking-wider text-amber-300 uppercase">Laptop &amp; Desktop</p>
+                  <ul className="mt-1.5 space-y-1">
+                    <li>WASD / Arrows — Move &amp; Turn</li>
+                    <li>Mouse / Drag — Camera Look</li>
+                    <li>Shift — Sprint · F — Torch</li>
+                    <li>E — Interact / Hide / Offer</li>
+                    <li>C / Scroll — Camera Distance</li>
+                    <li>M — Map · V — Talk · 1–3 / G — Bag</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex justify-end border-t border-white/10 pt-4">
+              <button
+                type="button"
+                onClick={() => setInstructionsOpen(false)}
+                className="rounded-lg bg-amber-600 px-5 py-2 text-xs font-semibold text-white hover:bg-amber-500 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

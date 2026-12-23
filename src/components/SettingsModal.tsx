@@ -1,6 +1,7 @@
 import React from 'react';
 import { Maximize, Minimize, Volume2, VolumeX, X } from 'lucide-react';
-import { GameSettings } from '../game/types';
+import { GameSettings, GraphicsQuality } from '../game/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
   open: boolean;
@@ -11,6 +12,12 @@ interface SettingsModalProps {
   onToggleFullscreen: () => void;
   onClose: () => void;
 }
+
+const QUALITY_OPTIONS: { id: GraphicsQuality; label: string; hint: string }[] = [
+  { id: 'low', label: 'Low', hint: 'Best battery & smooth FPS on older phones' },
+  { id: 'medium', label: 'Medium', hint: 'Balanced lighting & resolution for most devices' },
+  { id: 'high', label: 'High', hint: 'Dynamic torch shadows & full atmospheric detail' },
+];
 
 function SliderRow({
   label,
@@ -42,7 +49,7 @@ function SliderRow({
         step={step}
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-amber-500"
+        className="h-2 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-amber-500"
       />
     </div>
   );
@@ -59,14 +66,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   if (!open) return null;
 
+  const activeHint = QUALITY_OPTIONS.find((q) => q.id === settings.quality)?.hint ?? '';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 sm:p-6">
-      <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-xl border border-white/15 bg-[#110e12] p-6 text-[#EAE2D6] shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 sm:p-6"
+      style={{
+        paddingTop: 'max(12px, env(safe-area-inset-top))',
+        paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
+      }}
+    >
+      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-white/15 bg-[#110e12] p-5 text-[#EAE2D6] shadow-2xl sm:p-6">
         <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
           <div>
             <h2 className="font-display text-2xl font-bold text-[#F5EFE6]">Settings</h2>
             <p className="mt-0.5 text-xs text-[#9E9387]">
-              Adjust audio channels, controls, and display quality.
+              Adjust audio channels, touch/mouse controls, and graphics quality.
             </p>
           </div>
           <button
@@ -126,14 +141,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           />
         </div>
 
-        {/* Controls & Display */}
+        {/* Controls Section */}
         <div className="mt-6 space-y-4 border-t border-white/10 pt-5">
           <span className="block text-xs font-semibold tracking-wider text-amber-300 uppercase">
-            Controls &amp; Display
+            Controls
           </span>
 
           <SliderRow
-            label="Look Sensitivity"
+            label="Mouse Look Sensitivity"
             value={settings.mouseSensitivity}
             min={0.4}
             max={2.2}
@@ -142,32 +157,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onChange={(mouseSensitivity) => onUpdateSettings({ mouseSensitivity })}
           />
 
-          <div className="flex items-center justify-between gap-4">
-            <span className="text-xs font-medium text-[#EAE2D6]">Graphics Quality</span>
-            <div className="flex items-center rounded-lg border border-white/12 bg-[#09080b] p-0.5">
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ quality: 'balanced' })}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  settings.quality === 'balanced'
-                    ? 'bg-amber-600/25 text-amber-200 border border-amber-500/45'
-                    : 'text-[#A3988C] hover:text-white'
-                }`}
-              >
-                Balanced
-              </button>
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ quality: 'high' })}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  settings.quality === 'high'
-                    ? 'bg-amber-600/25 text-amber-200 border border-amber-500/45'
-                    : 'text-[#A3988C] hover:text-white'
-                }`}
-              >
-                High
-              </button>
+          <SliderRow
+            label="Touch Camera Sensitivity"
+            value={settings.touchSensitivity}
+            min={0.4}
+            max={2.2}
+            step={0.1}
+            display={`${settings.touchSensitivity.toFixed(1)}x`}
+            onChange={(touchSensitivity) => onUpdateSettings({ touchSensitivity })}
+          />
+
+          <SliderRow
+            label="Joystick Sensitivity"
+            value={settings.joystickSensitivity}
+            min={0.5}
+            max={1.8}
+            step={0.1}
+            display={`${settings.joystickSensitivity.toFixed(1)}x`}
+            onChange={(joystickSensitivity) => onUpdateSettings({ joystickSensitivity })}
+          />
+        </div>
+
+        {/* Display & Graphics Quality */}
+        <div className="mt-6 space-y-4 border-t border-white/10 pt-5">
+          <span className="block text-xs font-semibold tracking-wider text-amber-300 uppercase">
+            Graphics &amp; Display
+          </span>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-[#EAE2D6]">Graphics Quality</span>
+              <div className="flex items-center rounded-lg border border-white/12 bg-[#09080b] p-0.5">
+                {QUALITY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ quality: opt.id })}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      settings.quality === opt.id
+                        ? 'bg-amber-600/25 text-amber-200 border border-amber-500/45'
+                        : 'text-[#A3988C] hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
+            <p className="text-[11px] text-[#9E9387]">{activeHint}</p>
           </div>
 
           {canFullscreen && (
@@ -189,11 +226,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
         </div>
 
-        <div className="mt-6 flex justify-end border-t border-white/10 pt-4">
+        <div className="mt-6 flex items-center justify-between gap-3 border-t border-white/10 pt-4">
+          <PWAInstallButton compact />
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-amber-600 px-5 py-2 text-xs font-semibold text-white hover:bg-amber-500 cursor-pointer"
+            className="ml-auto rounded-lg bg-amber-600 px-5 py-2 text-xs font-semibold text-white hover:bg-amber-500 cursor-pointer"
           >
             Done
           </button>

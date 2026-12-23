@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { EndScreens } from './components/EndScreens';
 import { GameHUD } from './components/GameHUD';
 import { LoadingScreen } from './components/LoadingScreen';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { ManjulikaEngine } from './game/ManjulikaEngine';
@@ -78,7 +79,8 @@ export function App() {
         engine.dispose();
         engineRef.current = null;
       };
-    } catch {
+    } catch (err) {
+      console.error('[Manjulika] Engine initialization failed:', err);
       setWebglError('WebGL 3D rendering is unavailable in this browser.');
     }
   }, []);
@@ -115,6 +117,10 @@ export function App() {
 
   const handleDropItem = useCallback(() => {
     engineRef.current?.dropSelectedItem();
+  }, []);
+
+  const handleCycleCamera = useCallback(() => {
+    engineRef.current?.cycleCameraPreset();
   }, []);
 
   const handleUpdateSettings = useCallback((partial: Partial<GameSettings>) => {
@@ -180,6 +186,7 @@ export function App() {
           onTouchSprint={handleTouchSprint}
           onToggleFlashlight={handleToggleFlashlight}
           onDropItem={handleDropItem}
+          onCycleCamera={handleCycleCamera}
           onOpenSettings={() => setSettingsOpen(true)}
           onRestart={handleStart}
           onSaveCheckpoint={handleSaveCheckpoint}
@@ -201,6 +208,19 @@ export function App() {
         onToggleFullscreen={handleToggleFullscreen}
         onClose={() => setSettingsOpen(false)}
       />
+
+      {hud.webglLost && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-6 text-center text-[#EAE2D6]">
+          <div className="max-w-sm rounded-xl border border-amber-500/35 bg-[#120e11] p-6 shadow-2xl">
+            <h2 className="font-display text-2xl font-bold text-[#F5EFE6]">Restoring Graphics</h2>
+            <p className="mt-2 text-xs leading-relaxed text-[#B5AAA0]">
+              Your device temporarily paused 3D rendering. Please wait a moment while Rajgarh Haveli restores.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <OfflineIndicator />
     </div>
   );
 }

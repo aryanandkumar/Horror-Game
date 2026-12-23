@@ -423,6 +423,26 @@ export class HorrorAudioEngine {
     }
   }
 
+  public suspendForBackground(): void {
+    if (!this.ctx) return;
+    this.stopActiveVoice();
+    if (this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {
+        // Ignore suspend errors on restricted browsers
+      });
+    }
+  }
+
+  public resumeFromBackground(): void {
+    if (!this.ctx || this.volumes.muted) return;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {
+        // Will resume on next explicit user touch/click gesture
+      });
+    }
+    this.applyBusGains();
+  }
+
   private applyBusGains(): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
