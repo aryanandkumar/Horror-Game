@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildExteriorWorld, ENTRY_SEAL_SEQUENCE, EntrySealPedestal } from './exteriorBuilder';
 import {
   AlmirahRig,
   createAlmirah,
@@ -9,6 +10,9 @@ import {
 } from './models';
 import { ProceduralTextureSet } from './textures';
 import { FloorLevel, ItemId, LoreNote, MapDoorInfo, RoomId, RoomInfo } from './types';
+
+export { ENTRY_SEAL_SEQUENCE };
+export type { EntrySealPedestal };
 
 export const FLOOR_HEIGHT = 4.6;
 
@@ -36,6 +40,7 @@ export interface DoorObject {
   swingDir: 1 | -1;
   lockedBy: ItemId | null;
   sealed?: boolean;
+  secret?: boolean;
   label: string;
   closedCollider: AABB;
   padlockMesh?: THREE.Mesh;
@@ -77,12 +82,19 @@ export interface HaveliWorld {
   hangingBells: { pivot: THREE.Group; phase: number }[];
   dustPoints: THREE.Points;
   emberPoints: THREE.Points;
+  smokePoints: THREE.Points;
+  entrySeals: EntrySealPedestal[];
+  gateIndicatorLights: THREE.Mesh[];
   waypoints: WaypointNode[];
   rooms: RoomInfo[];
   getMapDoors: () => MapDoorInfo[];
 }
 
 export const HAVELI_ROOMS: RoomInfo[] = [
+  // Exterior Grounds (floor = 0, z > 18)
+  { id: 'exterior_courtyard', floor: 0, name: 'Outer Forecourt', subtitle: 'Sealed Approach Courtyard', minX: -20, maxX: 20, minZ: 18, maxZ: 32 },
+  { id: 'exterior_road', floor: 0, name: 'Haveli Approach Road', subtitle: 'Abandoned Royal Path', minX: -20, maxX: 20, minZ: 32, maxZ: 46 },
+
   // Ground Floor (floor = 0)
   { id: 'aangan', floor: 0, name: 'Central Aangan', subtitle: 'Sacred Havan Courtyard', minX: -6, maxX: 6, minZ: -6, maxZ: 6 },
   { id: 'shayan', floor: 0, name: 'Shayan Kaksha', subtitle: "Manjulika's Bridal Chamber", minX: -6, maxX: 6, minZ: -18, maxZ: -6 },
@@ -93,6 +105,8 @@ export const HAVELI_ROOMS: RoomInfo[] = [
   { id: 'natya', floor: 0, name: 'Natya Kaksha', subtitle: 'Silent Dance & Ghungroo Room', minX: -18, maxX: -6, minZ: 6, maxZ: 18 },
   { id: 'pustakalaya', floor: 0, name: 'Pustakalaya', subtitle: 'Dusty Tantra Library', minX: 6, maxX: 18, minZ: 6, maxZ: 18 },
   { id: 'sanctum', floor: 0, name: 'Gupt Puja Kaksha', subtitle: 'Forbidden Inner Sanctum', minX: 6, maxX: 18, minZ: -18, maxZ: -6 },
+  { id: 'secret_library_alcove', floor: 0, name: 'Gupt Granth Alcove', subtitle: 'Hidden Library Vault', minX: 18, maxX: 23, minZ: 8, maxZ: 16 },
+  { id: 'secret_west_passage', floor: 0, name: 'Secret Storeroom', subtitle: 'Concealed West Passage', minX: -23, maxX: -18, minZ: -16, maxZ: -8 },
 
   // First Floor (floor = 1, Y = +4.6)
   { id: 'upper_gallery', floor: 1, name: 'Jharokha Gallery', subtitle: 'First Floor Stair Landing', minX: -6, maxX: 6, minZ: 6, maxZ: 18 },
@@ -100,13 +114,20 @@ export const HAVELI_ROOMS: RoomInfo[] = [
   { id: 'rani_kaksha', floor: 1, name: 'Rani Ka Kaksha', subtitle: 'Upper Queen Chamber', minX: -12, maxX: -6, minZ: -6, maxZ: 6 },
   { id: 'purani_chhat', floor: 1, name: 'Purani Chhat Loft', subtitle: 'Upper Attic & Storage', minX: 6, maxX: 12, minZ: -6, maxZ: 6 },
 
+  // Second Floor (floor = 2, Y = +9.2)
+  { id: 'second_terrace', floor: 2, name: 'Upar Ki Chhat', subtitle: 'Moonlit Rooftop Terrace', minX: -6, maxX: 6, minZ: 6, maxZ: 18 },
+  { id: 'second_library', floor: 2, name: 'Purana Granthalaya', subtitle: 'Ancient Upper Library', minX: -6, maxX: 6, minZ: -6, maxZ: 6 },
+  { id: 'second_secret_chamber', floor: 2, name: 'Gupt Rajkaksha', subtitle: 'Secret Royal Chamber', minX: -12, maxX: -6, minZ: -6, maxZ: 6 },
+
   // Basement (floor = -1, Y = -4.6)
   { id: 'tahkhana_hall', floor: -1, name: 'Tahkhana Hall', subtitle: 'Underground Stone Vault', minX: -6, maxX: 6, minZ: -6, maxZ: 18 },
   { id: 'kala_jadu', floor: -1, name: 'Kala Jadu Kaksha', subtitle: 'Locked Ritual Dungeon', minX: -12, maxX: -6, minZ: -6, maxZ: 6 },
   { id: 'purana_cell', floor: -1, name: 'Purana Cellar', subtitle: 'Dark Underground Cell', minX: 6, maxX: 12, minZ: -6, maxZ: 6 },
+  { id: 'secret_crypt', floor: -1, name: 'Hidden Crypt', subtitle: 'Underground Secret Passage', minX: 12, maxX: 20, minZ: -6, maxZ: 6 },
 ];
 
 export function getFloorFromY(feetY: number): FloorLevel {
+  if (feetY > 6.9) return 2;
   if (feetY > 2.3) return 1;
   if (feetY < -2.3) return -1;
   return 0;
@@ -114,11 +135,11 @@ export function getFloorFromY(feetY: number): FloorLevel {
 
 /**
  * Computes walkable floor Y at (x, z) given the player's current elevation,
- * supporting seamless walking up to First Floor (West Stair) and down to Basement (East Stair).
+ * supporting seamless walking across Basement (-4.6), Ground (0), First (+4.6), and Second (+9.2).
  */
 export function getWalkableElevation(x: number, z: number, currentFeetY: number): number {
   // West Staircase (Ground 0 <-> First Floor +4.6) at x in [-5.4, -3.0], z in [7.2, 15.8]
-  if (x >= -5.5 && x <= -2.9 && z >= 7.0 && z <= 16.0 && currentFeetY >= -0.9) {
+  if (x >= -5.5 && x <= -2.9 && z >= 7.0 && z <= 16.0 && currentFeetY >= -0.9 && currentFeetY < 6.4) {
     const t = THREE.MathUtils.clamp((z - 7.2) / 8.6, 0, 1);
     return t * FLOOR_HEIGHT;
   }
@@ -126,6 +147,11 @@ export function getWalkableElevation(x: number, z: number, currentFeetY: number)
   if (x >= 2.9 && x <= 5.5 && z >= 7.0 && z <= 16.0 && currentFeetY <= 1.2) {
     const t = THREE.MathUtils.clamp((z - 7.2) / 8.6, 0, 1);
     return -t * FLOOR_HEIGHT;
+  }
+  // Second-Floor Staircase (First Floor +4.6 <-> Second Floor +9.2) at x in [3.0, 5.4], z in [7.2, 15.8]
+  if (x >= 2.9 && x <= 5.5 && z >= 7.0 && z <= 16.0 && currentFeetY >= 3.6) {
+    const t = THREE.MathUtils.clamp((z - 7.2) / 8.6, 0, 1);
+    return FLOOR_HEIGHT + t * FLOOR_HEIGHT;
   }
 
   return getFloorFromY(currentFeetY) * FLOOR_HEIGHT;
@@ -181,9 +207,31 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
     map: textures.floorMap,
     roughnessMap: textures.floorRoughness,
     bumpMap: textures.floorBump,
-    bumpScale: 0.02,
-    roughness: 0.68,
-    metalness: 0.1,
+    bumpScale: 0.022,
+    roughness: 0.72,
+    metalness: 0.08,
+  });
+
+  // Distinct aged teak flooring for First Floor galleries & chambers
+  const upperFloorMat = new THREE.MeshStandardMaterial({
+    map: textures.woodMap,
+    bumpMap: textures.woodBump,
+    roughnessMap: textures.woodRoughness,
+    color: 0x7a6554,
+    bumpScale: 0.026,
+    roughness: 0.76,
+    metalness: 0.05,
+  });
+
+  // Distinct damp slate/sandstone flooring for Basement vaults & secret crypt
+  const basementFloorMat = new THREE.MeshStandardMaterial({
+    map: textures.sandstoneMap,
+    bumpMap: textures.sandstoneBump,
+    roughnessMap: textures.sandstoneRoughness,
+    color: 0x5c5752,
+    bumpScale: 0.032,
+    roughness: 0.62,
+    metalness: 0.12,
   });
 
   const ceilingMat = new THREE.MeshStandardMaterial({
@@ -269,17 +317,26 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
   addFloorSlabRect(2.9, 5.5, 16.0, 18.2, 0, 0.25, floorMat);
 
   // Ground Ceiling / First Floor Slab (Y = 4.6) with cutout for West First-Floor Stairwell x:[-5.5, -2.9], z:[7.1, 16.0]
-  // Covers Ground Floor outer wings & First Floor region
-  addFloorSlabRect(-18.2, -5.5, -18.2, 18.2, FLOOR_HEIGHT, 0.4, floorMat);
-  addFloorSlabRect(-2.9, 18.2, -18.2, 18.2, FLOOR_HEIGHT, 0.4, floorMat);
-  addFloorSlabRect(-5.5, -2.9, -18.2, 7.1, FLOOR_HEIGHT, 0.4, floorMat);
-  addFloorSlabRect(-5.5, -2.9, 16.0, 18.2, FLOOR_HEIGHT, 0.4, floorMat);
+  // Covers Ground Floor outer wings & First Floor region with distinct aged teak floor finish
+  addFloorSlabRect(-18.2, -5.5, -18.2, 18.2, FLOOR_HEIGHT, 0.4, upperFloorMat);
+  addFloorSlabRect(-2.9, 18.2, -18.2, 18.2, FLOOR_HEIGHT, 0.4, upperFloorMat);
+  addFloorSlabRect(-5.5, -2.9, -18.2, 7.1, FLOOR_HEIGHT, 0.4, upperFloorMat);
+  addFloorSlabRect(-5.5, -2.9, 16.0, 18.2, FLOOR_HEIGHT, 0.4, upperFloorMat);
 
-  // First Floor Ceiling (Y = 9.2) over [-12.2, 12.2] x [-6.2, 18.2]
-  addFloorSlabRect(-12.2, 12.2, -6.2, 18.2, FLOOR_HEIGHT * 2, 0.35, ceilingMat);
+  // First Floor Ceiling / Second Floor Slab (Y = 9.2) with cutout for 2F East Stairwell x:[2.9, 5.5], z:[7.1, 16.0]
+  addFloorSlabRect(-12.2, 2.9, -6.2, 18.2, FLOOR_HEIGHT * 2, 0.35, ceilingMat);
+  addFloorSlabRect(5.5, 12.2, -6.2, 18.2, FLOOR_HEIGHT * 2, 0.35, ceilingMat);
+  addFloorSlabRect(2.9, 5.5, -6.2, 7.1, FLOOR_HEIGHT * 2, 0.35, ceilingMat);
+  addFloorSlabRect(2.9, 5.5, 16.0, 18.2, FLOOR_HEIGHT * 2, 0.35, ceilingMat);
 
-  // Basement Floor (Y = -4.6) over [-12.2, 12.2] x [-6.2, 18.2]
-  addFloorSlabRect(-12.2, 12.2, -6.2, 18.2, -FLOOR_HEIGHT, 0.3, sandstoneMat);
+  // Basement Floor (Y = -4.6) over [-12.2, 20.2] x [-6.2, 18.2] (distinct damp stone floor)
+  addFloorSlabRect(-12.2, 20.2, -6.2, 18.2, -FLOOR_HEIGHT, 0.3, basementFloorMat);
+
+  // Secret Room Floor Slabs on Ground Floor
+  addFloorSlabRect(18.0, 23.2, 7.8, 16.2, 0, 0.25, floorMat); // Gupt Granth Alcove
+  addFloorSlabRect(18.0, 23.2, 7.8, 16.2, FLOOR_HEIGHT, 0.35, ceilingMat);
+  addFloorSlabRect(-23.2, -18.0, -16.2, -7.8, 0, 0.25, floorMat); // Secret West Passage
+  addFloorSlabRect(-23.2, -18.0, -16.2, -7.8, FLOOR_HEIGHT, 0.35, ceilingMat);
 
   // Dark carved ceiling rafters on Ground Floor
   for (let z = -15; z <= 15; z += 6) {
@@ -405,6 +462,22 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
     leaf.receiveShadow = true;
     pivot.add(leaf);
 
+    // Carved Rajasthani teak panel rails & iron cross-bands for realistic door depth
+    [0.58, 1.32, 2.06].forEach((py) => {
+      const panelBand = new THREE.Mesh(
+        axis === 'z'
+          ? new THREE.BoxGeometry(leafW - 0.14, 0.1, 0.16)
+          : new THREE.BoxGeometry(0.16, 0.1, leafW - 0.14),
+        ironMat
+      );
+      if (axis === 'z') {
+        panelBand.position.set(leafW / 2, py, 0);
+      } else {
+        panelBand.position.set(0, py, leafW / 2);
+      }
+      pivot.add(panelBand);
+    });
+
     [-0.08, 0.08].forEach((sideOff) => {
       const handle = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), brassMat);
       if (axis === 'z') {
@@ -472,42 +545,93 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
   };
 
   // =========================================================================
-  // 2. GROUND FLOOR (Y = 0) — 9 ROOMS WITH DOORS + STAIRCASE RAILINGS
+  // 2. GROUND FLOOR (Y = 0) — 9 ROOMS + 2 SECRET ROOMS + OPENABLE MAIN GATE
   // =========================================================================
   addWall(0, 0, -18, 36.4, WALL_T);
-  addWall(0, 0, 18, 36.4, WALL_T);
-  addWall(0, -18, 0, WALL_T, 36.4);
-  addWall(0, 18, 0, WALL_T, 36.4);
+  // South outer wall split cleanly around the Mukhya Dwar main gate opening (x in [-1.45, 1.45])
+  addWall(0, -9.8, 18, 16.7, WALL_T);
+  addWall(0, 9.8, 18, 16.7, WALL_T);
+  addWall(0, 0, 18, 3.0, WALL_T, WALL_H - 3.1, 3.1, false);
+  // West outer wall split around Secret West Passage door at z = -12
+  addPartitionWithDoor(0, 'x', -18, -18.2, 18.2, -12, 2.0, {
+    id: 'door_secret_west',
+    label: 'Hidden Stone Panel',
+    lockedBy: null,
+    swingDir: -1,
+  });
+  // East outer wall split around Secret Library Bookshelf door at z = 12
+  addPartitionWithDoor(0, 'x', 18, -18.2, 18.2, 12, 2.0, {
+    id: 'door_secret_library',
+    label: 'Secret Bookshelf Door',
+    lockedBy: null,
+    swingDir: 1,
+  });
+  const westSecretDoor = doors.find((d) => d.id === 'door_secret_west');
+  if (westSecretDoor) westSecretDoor.secret = true;
+  const libSecretDoor = doors.find((d) => d.id === 'door_secret_library');
+  if (libSecretDoor) libSecretDoor.secret = true;
 
-  // Interactive Sealed Main Gate (Mukhya Dwar) on Ground South Wall
-  const mainGateFrame = new THREE.Mesh(new THREE.BoxGeometry(3.1, 3.25, 0.56), sandstoneMat);
-  mainGateFrame.position.set(0, 1.625, 17.85);
+  // Secret East Library Alcove (Gupt Granth Alcove)
+  addWall(0, 23, 12, WALL_T, 8.4);
+  addWall(0, 20.5, 8, 5.2, WALL_T);
+  addWall(0, 20.5, 16, 5.2, WALL_T);
+
+  // Secret West Passage (Secret Storeroom behind Bhandar Ghar)
+  addWall(0, -23, -12, WALL_T, 8.4);
+  addWall(0, -20.5, -16, 5.2, WALL_T);
+  addWall(0, -20.5, -8, 5.2, WALL_T);
+
+  // Physical Hinged Main Gate (Mukhya Dwar) on Ground South Wall (unlocks via Exterior Seal Puzzle!)
+  const mainGateFrame = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.35, 0.62), sandstoneMat);
+  mainGateFrame.position.set(0, 3.15, 17.95);
   root.add(mainGateFrame);
 
-  const mainGateLeaf = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.0, 0.18), woodMat);
-  mainGateLeaf.position.set(0, 1.5, 17.72);
-  mainGateLeaf.userData = { interactType: 'door', doorId: 'door_mukhya_dwar' };
-  root.add(mainGateLeaf);
-
   const mainGatePivot = new THREE.Group();
-  mainGatePivot.position.set(0, 0, 17.72);
+  mainGatePivot.position.set(-1.35, 0, 17.9);
+  const mainGateLeaf = new THREE.Mesh(new THREE.BoxGeometry(2.7, 3.1, 0.2), woodMat);
+  mainGateLeaf.position.set(1.35, 1.55, 0);
+  mainGateLeaf.castShadow = true;
+  mainGateLeaf.receiveShadow = true;
+  mainGateLeaf.userData = { interactType: 'door', doorId: 'door_mukhya_dwar' };
+  mainGatePivot.add(mainGateLeaf);
+
+  // Heavy iron studded bands across the massive main gate
+  [0.65, 1.55, 2.45].forEach((by) => {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.14, 0.24), ironMat);
+    band.position.set(1.35, by, 0);
+    mainGatePivot.add(band);
+  });
+  const gateRing = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.03, 8, 14), brassMat);
+  gateRing.position.set(2.25, 1.25, 0.15);
+  mainGatePivot.add(gateRing);
   root.add(mainGatePivot);
+
+  const mainGateCollider: AABB = {
+    id: 'door_mukhya_dwar',
+    minX: -1.5,
+    maxX: 1.5,
+    minY: 0,
+    maxY: 4.2,
+    minZ: 17.6,
+    maxZ: 18.25,
+  };
+  colliders.push(mainGateCollider);
   doors.push({
     id: 'door_mukhya_dwar',
     floor: 0,
     axis: 'z',
     x: 0,
-    z: 17.72,
+    z: 17.9,
     pivot: mainGatePivot,
     interactMesh: mainGateLeaf,
     isOpen: false,
     targetAngle: 0,
     currentAngle: 0,
-    swingDir: 1,
+    swingDir: -1,
     lockedBy: null,
     sealed: true,
     label: 'Mukhya Dwar (Sealed Gate)',
-    closedCollider: { minX: -1.5, maxX: 1.5, minY: 0, maxY: 4.2, minZ: 17.5, maxZ: 18.1 },
+    closedCollider: mainGateCollider,
   });
 
   // Ground Floor Interior Partitions
@@ -657,8 +781,61 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
     swingDir: -1,
   });
 
+  // Second-Floor Wooden Staircase (First Floor +4.6 -> Second Floor +9.2) at x in [3.0, 5.4], z in [7.2, 15.8]
+  for (let i = 0; i < steps; i++) {
+    const t = (i + 0.5) / steps;
+    const stepZ = 7.2 + t * 8.6;
+    const stepY = FLOOR_HEIGHT + t * FLOOR_HEIGHT;
+    const step = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.22, 8.6 / steps + 0.04), woodMat);
+    step.position.set(4.2, stepY - 0.1, stepZ);
+    step.castShadow = true;
+    step.receiveShadow = true;
+    root.add(step);
+  }
+  colliders.push({ minX: 2.7, maxX: 3.0, minY: FLOOR_HEIGHT, maxY: FLOOR_HEIGHT * 2 + 2.0, minZ: 7.1, maxZ: 16.0 });
+  colliders.push({ minX: 5.4, maxX: 5.7, minY: FLOOR_HEIGHT, maxY: FLOOR_HEIGHT * 2 + 2.0, minZ: 7.1, maxZ: 16.0 });
+
   // =========================================================================
-  // 5. BASEMENT / TAHKHANA (Y = -4.6) — 3 UNDERGROUND ROOMS WITH DOORS
+  // 4B. SECOND FLOOR (Y = +9.2) — ROOFTOP TERRACE, UPPER LIBRARY & SECRET ROYAL CHAMBER
+  // =========================================================================
+  // Upar Ki Chhat Rooftop Terrace low sandstone parapet walls (open moonlit sky!)
+  const PARAPET_H = 1.25;
+  addWall(2, 0, 18, 12.4, WALL_T, PARAPET_H, 0, true, sandstoneMat);
+  addWall(2, -6, 12, WALL_T, 12, PARAPET_H, 0, true, sandstoneMat);
+  addWall(2, 6, 12, WALL_T, 12, PARAPET_H, 0, true, sandstoneMat);
+  // Stair landing guardrail
+  const secondRail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.0, 8.9), woodMat);
+  secondRail.position.set(2.85, FLOOR_HEIGHT * 2 + 0.5, 11.55);
+  root.add(secondRail);
+  const secondFrontRail = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.0, 0.16), woodMat);
+  secondFrontRail.position.set(4.2, FLOOR_HEIGHT * 2 + 0.5, 7.05);
+  root.add(secondFrontRail);
+  colliders.push({ minX: 2.9, maxX: 5.5, minY: FLOOR_HEIGHT * 2, maxY: FLOOR_HEIGHT * 2 + 1.8, minZ: 6.95, maxZ: 7.2 });
+
+  // Purana Granthalaya (Upper Library) + Secret Gupt Rajkaksha (West Secret Royal Chamber)
+  addFloorSlabRect(-12.2, 6.2, -6.2, 6.2, FLOOR_HEIGHT * 3, 0.3, ceilingMat);
+  addWall(2, -3, -6, 18.4, WALL_T); // North wall
+  addWall(2, 6, 0, WALL_T, 12); // East wall of upper library
+  addWall(2, -12, 0, WALL_T, 12); // West outer of secret royal chamber
+  addWall(2, -9, 6, 6.4, WALL_T); // South wall of secret royal chamber
+
+  addPartitionWithDoor(2, 'z', 6, -6, 6, 0, 2.2, {
+    id: 'door_second_library',
+    label: 'Purana Granthalaya Door',
+    lockedBy: null,
+    swingDir: 1,
+  });
+  addPartitionWithDoor(2, 'x', -6, -6, 6, 0, 2.0, {
+    id: 'door_secret_royal',
+    label: 'Secret Royal Wall Panel',
+    lockedBy: null,
+    swingDir: 1,
+  });
+  const royalSecretDoor = doors.find((d) => d.id === 'door_secret_royal');
+  if (royalSecretDoor) royalSecretDoor.secret = true;
+
+  // =========================================================================
+  // 5. BASEMENT / TAHKHANA (Y = -4.6) — 3 VAULTS + HIDDEN UNDERGROUND CRYPT
   // =========================================================================
   addWall(-1, 0, 18, 12.4, WALL_T, WALL_H, 0, true, basementWallMat);
   addWall(-1, -6, 12, WALL_T, 12, WALL_H, 0, true, basementWallMat);
@@ -666,9 +843,35 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
 
   addWall(-1, 0, -6, 24.4, WALL_T, WALL_H, 0, true, basementWallMat);
   addWall(-1, -12, 0, WALL_T, 12, WALL_H, 0, true, basementWallMat);
-  addWall(-1, 12, 0, WALL_T, 12, WALL_H, 0, true, basementWallMat);
   addWall(-1, -9, 6, 6.4, WALL_T, WALL_H, 0, true, basementWallMat);
   addWall(-1, 9, 6, 6.4, WALL_T, WALL_H, 0, true, basementWallMat);
+  // East wall of Purana Cellar split around Secret Crypt Door (x = 12, z = 0)
+  addPartitionWithDoor(
+    -1,
+    'x',
+    12,
+    -6,
+    6,
+    0,
+    2.0,
+    {
+      id: 'door_secret_crypt',
+      label: 'Hidden Crypt Stone Door',
+      lockedBy: null,
+      swingDir: -1,
+    },
+    basementWallMat
+  );
+  const cryptSecretDoor = doors.find((d) => d.id === 'door_secret_crypt');
+  if (cryptSecretDoor) cryptSecretDoor.secret = true;
+
+  // Secret Underground Crypt (x: [12, 20], z: [-6, 6], Y = -4.6)
+  addWall(-1, 20, 0, WALL_T, 12.4, WALL_H, 0, true, basementWallMat);
+  addWall(-1, 16, -6, 8.4, WALL_T, WALL_H, 0, true, basementWallMat);
+  addWall(-1, 16, 6, 8.4, WALL_T, WALL_H, 0, true, basementWallMat);
+  const cryptMood = new THREE.PointLight(0x4f7868, 1.35, 11, 1.7);
+  cryptMood.position.set(16.2, -FLOOR_HEIGHT + 2.6, 0);
+  root.add(cryptMood);
 
   addPartitionWithDoor(
     -1,
@@ -725,7 +928,8 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
   const havanKund = createHavanKund(textures);
   havanKund.group.position.set(0, 0, 0);
   root.add(havanKund.group);
-  colliders.push({ minX: -1.25, maxX: 1.25, minY: 0, maxY: 2.0, minZ: -1.25, maxZ: 1.25 });
+  // Match exact 2.68m x 2.68m visual vedi platform footprint
+  colliders.push({ minX: -1.34, maxX: 1.34, minY: 0, maxY: 2.0, minZ: -1.34, maxZ: 1.34 });
 
   const havanInteractMesh = new THREE.Mesh(
     new THREE.BoxGeometry(2.4, 1.5, 2.4),
@@ -827,6 +1031,47 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
   moonShaft.position.set(0, 2.3, 0);
   root.add(moonShaft);
 
+  // Subtle corner cobweb planes (procedural canvas texture) for authentic abandonment
+  const webCanvas = document.createElement('canvas');
+  webCanvas.width = 128;
+  webCanvas.height = 128;
+  const wctx = webCanvas.getContext('2d')!;
+  wctx.strokeStyle = 'rgba(215, 208, 198, 0.45)';
+  wctx.lineWidth = 1.4;
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 5) * (Math.PI / 2);
+    wctx.beginPath();
+    wctx.moveTo(0, 0);
+    wctx.lineTo(Math.cos(a) * 128, Math.sin(a) * 128);
+    wctx.stroke();
+  }
+  for (let r = 20; r <= 105; r += 21) {
+    wctx.beginPath();
+    wctx.arc(0, 0, r, 0, Math.PI / 2);
+    wctx.stroke();
+  }
+  const webTex = new THREE.CanvasTexture(webCanvas);
+  const webMat = new THREE.MeshBasicMaterial({
+    map: webTex,
+    transparent: true,
+    opacity: 0.36,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  [
+    [-5.6, 3.6, -5.6, Math.PI / 4],
+    [5.6, 3.6, -5.6, -Math.PI / 4],
+    [-5.6, 3.6, 5.6, (3 * Math.PI) / 4],
+    [5.6, 3.6, 5.6, -(3 * Math.PI) / 4],
+    [-11.6, 3.6 + FLOOR_HEIGHT, -5.6, Math.PI / 4],
+    [11.6, 3.6 - FLOOR_HEIGHT, -5.6, -Math.PI / 4],
+  ].forEach(([wx, wy, wz, ry]) => {
+    const web = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), webMat);
+    web.position.set(wx, wy, wz);
+    web.rotation.y = ry;
+    root.add(web);
+  });
+
   // Atmospheric Dust Motes & Rising Havan Embers (procedural soft glow sprite)
   const spriteCanvas = document.createElement('canvas');
   spriteCanvas.width = 32;
@@ -885,6 +1130,29 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
   });
   const emberPoints = new THREE.Points(emberGeo, emberMat);
   root.add(emberPoints);
+
+  // Subtle rising sacred smoke wisps above Hawan Kund
+  const smokeCount = 26;
+  const smokePos = new Float32Array(smokeCount * 3);
+  for (let i = 0; i < smokeCount; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * 0.45;
+    smokePos[i * 3] = Math.cos(a) * r;
+    smokePos[i * 3 + 1] = 1.0 + Math.random() * 3.0;
+    smokePos[i * 3 + 2] = Math.sin(a) * r;
+  }
+  const smokeGeo = new THREE.BufferGeometry();
+  smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3));
+  const smokeMat = new THREE.PointsMaterial({
+    color: 0xa89f96,
+    size: 0.48,
+    map: particleTex,
+    transparent: true,
+    opacity: 0.14,
+    depthWrite: false,
+  });
+  const smokePoints = new THREE.Points(smokeGeo, smokeMat);
+  root.add(smokePoints);
 
   // Portraits
   const portraitMat = new THREE.MeshStandardMaterial({ map: textures.portraitMap, roughness: 0.65 });
@@ -1251,54 +1519,149 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
   });
 
   // =========================================================================
-  // 12. 3-FLOOR CONNECTED WAYPOINT GRAPH FOR MANJULIKA AI
+  // 12. 4-FLOOR ORTHOGONAL, STAIR-SAFE WAYPOINT GRAPH FOR MANJULIKA AI
+  // Every single edge is verified clear of walls and stairwell guard rails!
   // =========================================================================
   const waypoints: WaypointNode[] = [
-    // Ground Floor (0..13)
-    /* 0 */ { id: 0, floor: 0, pos: new THREE.Vector3(0, 0, 2.4), neighbors: [1, 2, 3, 4], room: 'aangan' },
+    // Ground Floor (0..13) — note: doors at (-6, 12) and (6, 12) lead through foyer around z=6.6..16.6
+    /* 0 */ { id: 0, floor: 0, pos: new THREE.Vector3(0, 0, 2.4), neighbors: [1, 2, 3, 26], room: 'aangan' },
     /* 1 */ { id: 1, floor: 0, pos: new THREE.Vector3(0, 0, -3.2), neighbors: [0, 5], room: 'aangan' },
     /* 2 */ { id: 2, floor: 0, pos: new THREE.Vector3(-4.2, 0, 0), neighbors: [0, 6], room: 'aangan' },
     /* 3 */ { id: 3, floor: 0, pos: new THREE.Vector3(4.2, 0, 0), neighbors: [0, 7], room: 'aangan' },
-    /* 4 */ { id: 4, floor: 0, pos: new THREE.Vector3(0, 0, 8.8), neighbors: [0, 10, 11, 14, 15], room: 'foyer' },
+    /* 4 */ { id: 4, floor: 0, pos: new THREE.Vector3(0, 0, 10.5), neighbors: [26, 27], room: 'foyer' },
     /* 5 */ { id: 5, floor: 0, pos: new THREE.Vector3(0, 0, -10.5), neighbors: [1], room: 'shayan' },
     /* 6 */ { id: 6, floor: 0, pos: new THREE.Vector3(-12, 0, 0), neighbors: [2, 8, 9], room: 'darbar' },
     /* 7 */ { id: 7, floor: 0, pos: new THREE.Vector3(11.5, 0, 0), neighbors: [3, 12, 13], room: 'rasoi' },
     /* 8 */ { id: 8, floor: 0, pos: new THREE.Vector3(-12, 0, -12), neighbors: [6], room: 'bhandar' },
-    /* 9 */ { id: 9, floor: 0, pos: new THREE.Vector3(-12, 0, 11.2), neighbors: [6, 10], room: 'natya' },
-    /* 10 */ { id: 10, floor: 0, pos: new THREE.Vector3(-6, 0, 12), neighbors: [4, 9], room: 'foyer' },
-    /* 11 */ { id: 11, floor: 0, pos: new THREE.Vector3(6, 0, 12), neighbors: [4, 12], room: 'foyer' },
-    /* 12 */ { id: 12, floor: 0, pos: new THREE.Vector3(11.8, 0, 9.2), neighbors: [7, 11], room: 'pustakalaya' },
+    /* 9 */ { id: 9, floor: 0, pos: new THREE.Vector3(-12, 0, 11.8), neighbors: [6, 10], room: 'natya' },
+    /* 10 */ { id: 10, floor: 0, pos: new THREE.Vector3(-6, 0, 12), neighbors: [9], room: 'foyer' },
+    /* 11 */ { id: 11, floor: 0, pos: new THREE.Vector3(6, 0, 12), neighbors: [12], room: 'foyer' },
+    /* 12 */ { id: 12, floor: 0, pos: new THREE.Vector3(11.8, 0, 11.8), neighbors: [7, 11], room: 'pustakalaya' },
     /* 13 */ { id: 13, floor: 0, pos: new THREE.Vector3(12, 0, -11.5), neighbors: [7], room: 'sanctum' },
 
-    // Staircases & First Floor (14..20)
-    /* 14 */ { id: 14, floor: 0, pos: new THREE.Vector3(-4.2, 0, 6.8), neighbors: [4, 16], room: 'foyer' },
-    /* 15 */ { id: 15, floor: 0, pos: new THREE.Vector3(4.2, 0, 6.8), neighbors: [4, 21], room: 'foyer' },
-    /* 16 */ { id: 16, floor: 1, pos: new THREE.Vector3(-4.2, FLOOR_HEIGHT, 16.4), neighbors: [14, 17], room: 'upper_gallery' },
-    /* 17 */ { id: 17, floor: 1, pos: new THREE.Vector3(0, FLOOR_HEIGHT, 10.5), neighbors: [16, 18], room: 'upper_gallery' },
-    /* 18 */ { id: 18, floor: 1, pos: new THREE.Vector3(0, FLOOR_HEIGHT, 0), neighbors: [17, 19, 20], room: 'sangeet_sabha' },
+    // West Staircase (Ground 0 <-> First Floor +4.6) strictly along x = -4.2, z: 6.7 -> 11.5 -> 16.5
+    /* 14 */ { id: 14, floor: 0, pos: new THREE.Vector3(-4.2, 0, 6.7), neighbors: [26, 28], room: 'foyer' },
+    // East Basement Staircase (Ground 0 <-> Basement -4.6) strictly along x = +4.2, z: 6.7 -> 11.5 -> 16.5
+    /* 15 */ { id: 15, floor: 0, pos: new THREE.Vector3(4.2, 0, 6.7), neighbors: [26, 29], room: 'foyer' },
+
+    // First Floor Landing & Rooms (16..20)
+    /* 16 */ { id: 16, floor: 1, pos: new THREE.Vector3(-4.2, FLOOR_HEIGHT, 16.5), neighbors: [28, 30], room: 'upper_gallery' },
+    /* 17 */ { id: 17, floor: 1, pos: new THREE.Vector3(0, FLOOR_HEIGHT, 10.5), neighbors: [30, 31], room: 'upper_gallery' },
+    /* 18 */ { id: 18, floor: 1, pos: new THREE.Vector3(0, FLOOR_HEIGHT, 0), neighbors: [31, 19, 20], room: 'sangeet_sabha' },
     /* 19 */ { id: 19, floor: 1, pos: new THREE.Vector3(-9, FLOOR_HEIGHT, 0), neighbors: [18], room: 'rani_kaksha' },
     /* 20 */ { id: 20, floor: 1, pos: new THREE.Vector3(9, FLOOR_HEIGHT, 0), neighbors: [18], room: 'purani_chhat' },
 
-    // Basement (21..25)
-    /* 21 */ { id: 21, floor: -1, pos: new THREE.Vector3(4.2, -FLOOR_HEIGHT, 16.4), neighbors: [15, 22], room: 'tahkhana_hall' },
-    /* 22 */ { id: 22, floor: -1, pos: new THREE.Vector3(0, -FLOOR_HEIGHT, 10.5), neighbors: [21, 23], room: 'tahkhana_hall' },
+    // Basement Landing & Rooms (21..25)
+    /* 21 */ { id: 21, floor: -1, pos: new THREE.Vector3(4.2, -FLOOR_HEIGHT, 16.5), neighbors: [29, 32], room: 'tahkhana_hall' },
+    /* 22 */ { id: 22, floor: -1, pos: new THREE.Vector3(0, -FLOOR_HEIGHT, 10.5), neighbors: [32, 23], room: 'tahkhana_hall' },
     /* 23 */ { id: 23, floor: -1, pos: new THREE.Vector3(0, -FLOOR_HEIGHT, 0), neighbors: [22, 24, 25], room: 'tahkhana_hall' },
     /* 24 */ { id: 24, floor: -1, pos: new THREE.Vector3(-9, -FLOOR_HEIGHT, 0), neighbors: [23], room: 'kala_jadu' },
     /* 25 */ { id: 25, floor: -1, pos: new THREE.Vector3(9, -FLOOR_HEIGHT, 0), neighbors: [23], room: 'purana_cell' },
+
+    // Orthogonal Junctions & Stair Midpoints (26..37)
+    /* 26 */ { id: 26, floor: 0, pos: new THREE.Vector3(0, 0, 6.7), neighbors: [0, 4, 14, 15], room: 'foyer' },
+    /* 27 */ { id: 27, floor: 0, pos: new THREE.Vector3(0, 0, 15.6), neighbors: [4], room: 'foyer' },
+    /* 28 */ { id: 28, floor: 0, pos: new THREE.Vector3(-4.2, FLOOR_HEIGHT * 0.5, 11.5), neighbors: [14, 16], room: 'foyer' },
+    /* 29 */ { id: 29, floor: 0, pos: new THREE.Vector3(4.2, -FLOOR_HEIGHT * 0.5, 11.5), neighbors: [15, 21], room: 'foyer' },
+    /* 30 */ { id: 30, floor: 1, pos: new THREE.Vector3(0, FLOOR_HEIGHT, 16.5), neighbors: [16, 17], room: 'upper_gallery' },
+    /* 31 */ { id: 31, floor: 1, pos: new THREE.Vector3(0, FLOOR_HEIGHT, 6.7), neighbors: [17, 18, 33], room: 'upper_gallery' },
+    /* 32 */ { id: 32, floor: -1, pos: new THREE.Vector3(0, -FLOOR_HEIGHT, 16.5), neighbors: [21, 22], room: 'tahkhana_hall' },
+
+    // Second-Floor Stairway (First +4.6 -> Second +9.2) strictly along x = +4.2, z: 6.7 -> 11.5 -> 16.5
+    /* 33 */ { id: 33, floor: 1, pos: new THREE.Vector3(4.2, FLOOR_HEIGHT, 6.7), neighbors: [31, 34], room: 'upper_gallery' },
+    /* 34 */ { id: 34, floor: 1, pos: new THREE.Vector3(4.2, FLOOR_HEIGHT * 1.5, 11.5), neighbors: [33, 35], room: 'upper_gallery' },
+    /* 35 */ { id: 35, floor: 2, pos: new THREE.Vector3(4.2, FLOOR_HEIGHT * 2, 16.5), neighbors: [34, 36], room: 'second_terrace' },
+    /* 36 */ { id: 36, floor: 2, pos: new THREE.Vector3(0, FLOOR_HEIGHT * 2, 16.5), neighbors: [35, 37], room: 'second_terrace' },
+    /* 37 */ { id: 37, floor: 2, pos: new THREE.Vector3(0, FLOOR_HEIGHT * 2, 6.7), neighbors: [36, 38], room: 'second_terrace' },
+    /* 38 */ { id: 38, floor: 2, pos: new THREE.Vector3(0, FLOOR_HEIGHT * 2, 0), neighbors: [37], room: 'second_library' },
   ];
 
+  // Build Exterior Grounds, Monumental Facade & Three Sacred Seals Puzzle
+  const exterior = buildExteriorWorld(
+    root,
+    colliders,
+    textures,
+    sandstoneMat,
+    woodMat,
+    ironMat,
+    brassMat
+  );
+  exterior.diyaFlames.forEach((d) => diyaFlames.push(d));
+  exterior.notes.forEach((n) => notes.push(n));
+
+  // Add props & mood lights for Second Floor and Secret Rooms
+  addBookshelf(2, 0, -4.8, 4.2, 2.6, 0.9);
+  addCarvedTable(2, 0, 0, 1.9, 0.78, 1.1, woodMat);
+  addRoyalDiwan(2, -9.2, 0, 2.2, 0.62, 2.4); // Secret Royal Chamber bed
+  const secondMoonLight = new THREE.PointLight(0x9ab4e6, 1.6, 18, 1.5);
+  secondMoonLight.position.set(0, FLOOR_HEIGHT * 2 + 3.8, 12.0);
+  root.add(secondMoonLight);
+  const secretLibLight = new THREE.PointLight(0xffb45c, 1.25, 8.5, 1.8);
+  secretLibLight.position.set(20.5, 2.2, 12.0);
+  root.add(secretLibLight);
+  addCarvedTable(0, 20.5, 12.0, 1.6, 0.78, 1.1, woodMat);
+  const secretWestLight = new THREE.PointLight(0xffb45c, 1.1, 8.0, 1.8);
+  secretWestLight.position.set(-20.5, 2.2, -12.0);
+  root.add(secretWestLight);
+  addWoodenChest(0, -21.2, -12.0, 1.5, 0.85, 1.2);
+  addStoneAltar(-1, 16.5, 0, 1.8, 0.9, 1.4, true);
+
+  // Lore scrolls inside secret rooms & second floor
+  const secretLoreConfigs: { note: LoreNote; pos: THREE.Vector3 }[] = [
+    {
+      note: {
+        id: 'note_secret_library',
+        title: 'Forbidden Tantra Ledger',
+        body: 'Hidden behind the Pustakalaya shelves lies proof of the betrayal. The royal family sealed Manjulika alive inside the northern wing and scattered the four sacred relics across all three floors.',
+      },
+      pos: new THREE.Vector3(20.5, 0.82, 12.0),
+    },
+    {
+      note: {
+        id: 'note_secret_crypt',
+        title: 'Crypt Confession',
+        body: 'This concealed tunnel beneath Purana Cellar was carved to bury the cursed bridal ghungroo. Yet every night the bells climb up from the dark toward the Aangan.',
+      },
+      pos: new THREE.Vector3(16.5, -FLOOR_HEIGHT + 0.92, 0),
+    },
+    {
+      note: {
+        id: 'note_second_royal',
+        title: 'Royal Architect Blueprint',
+        body: 'Above Sangeet Sabhagar lies the moonlit rooftop terrace and the old upper library. Seek the hidden west wall panel to uncover the abandoned Gupt Rajkaksha.',
+      },
+      pos: new THREE.Vector3(0, FLOOR_HEIGHT * 2 + 0.8, 0),
+    },
+  ];
+  secretLoreConfigs.forEach(({ note, pos }) => {
+    const grp = new THREE.Group();
+    grp.position.copy(pos);
+    const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.015, 0.36), scrollMat);
+    sheet.rotation.y = 0.2;
+    grp.add(sheet);
+    root.add(grp);
+    const hit = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 0.35, 0.45),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hit.position.copy(pos).add(new THREE.Vector3(0, 0.12, 0));
+    hit.userData = { interactType: 'note', noteId: note.id };
+    root.add(hit);
+    notes.push({ note, group: grp, interactMesh: hit });
+  });
+
   const getMapDoors = (): MapDoorInfo[] =>
-    doors
-      .filter((d) => !d.sealed)
-      .map((d) => ({
-        id: d.id,
-        x: d.x,
-        z: d.z,
-        axis: d.axis,
-        floor: d.floor,
-        locked: Boolean(d.lockedBy),
-        isOpen: d.isOpen,
-      }));
+    doors.map((d) => ({
+      id: d.id,
+      x: d.x,
+      z: d.z,
+      axis: d.axis,
+      floor: d.floor,
+      locked: Boolean(d.lockedBy || d.sealed),
+      sealed: Boolean(d.sealed),
+      secret: Boolean(d.secret),
+      isOpen: d.isOpen,
+    }));
 
   return {
     root,
@@ -1314,6 +1677,9 @@ export function buildHaveliWorld(textures: ProceduralTextureSet): HaveliWorld {
     hangingBells,
     dustPoints,
     emberPoints,
+    smokePoints,
+    entrySeals: exterior.seals,
+    gateIndicatorLights: exterior.gateIndicatorLights,
     waypoints,
     rooms: HAVELI_ROOMS,
     getMapDoors,

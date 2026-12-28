@@ -8,6 +8,9 @@ export interface ManjulikaRig {
   jaw: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
+  leftFoot: THREE.Group;
+  rightFoot: THREE.Group;
+  hairLocksGroup: THREE.Group;
   torso: THREE.Group;
   skirt: THREE.Mesh;
   eyeLeft: THREE.Mesh;
@@ -159,29 +162,37 @@ export function createManjulikaModel(textures: ProceduralTextureSet): ManjulikaR
   skirt.receiveShadow = true;
   group.add(skirt);
 
-  // 2. Bare Feet + Sculpted Ankles + Ghungroo Bell Clusters
-  [-0.1, 0.1].forEach((xOff) => {
+  // 2. Articulated Bare Feet + Sculpted Ankles + Ghungroo Bell Clusters
+  const buildFoot = (xOff: number): THREE.Group => {
+    const footPivot = new THREE.Group();
+    footPivot.position.set(xOff, 0.14, 0.02);
+
     const ankle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.032, 0.14, 10), skinMat);
-    ankle.position.set(xOff, 0.09, 0.02);
-    group.add(ankle);
+    ankle.position.set(0, -0.05, 0);
+    footPivot.add(ankle);
 
     const foot = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), skinMat);
     foot.scale.set(0.75, 0.48, 1.55);
-    foot.position.set(xOff, 0.025, 0.06);
-    group.add(foot);
+    foot.position.set(0, -0.115, 0.04);
+    footPivot.add(foot);
 
     const ankletRing = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.008, 8, 16), goldMat);
     ankletRing.rotation.x = Math.PI / 2;
-    ankletRing.position.set(xOff, 0.075, 0.02);
-    group.add(ankletRing);
+    ankletRing.position.set(0, -0.065, 0);
+    footPivot.add(ankletRing);
 
     for (let b = 0; b < 8; b++) {
       const a = (b / 8) * Math.PI * 2;
       const bell = new THREE.Mesh(new THREE.SphereGeometry(0.011, 6, 6), goldMat);
-      bell.position.set(xOff + Math.cos(a) * 0.048, 0.07, 0.02 + Math.sin(a) * 0.048);
-      group.add(bell);
+      bell.position.set(Math.cos(a) * 0.048, -0.07, Math.sin(a) * 0.048);
+      footPivot.add(bell);
     }
-  });
+
+    group.add(footPivot);
+    return footPivot;
+  };
+  const leftFoot = buildFoot(-0.1);
+  const rightFoot = buildFoot(0.1);
 
   // 3. Torso Group: Exposed Midriff + Fitted Choli Blouse + Draped Pallu
   const torso = new THREE.Group();
@@ -449,6 +460,10 @@ export function createManjulikaModel(textures: ProceduralTextureSet): ManjulikaR
     head.add(wave);
   });
 
+  const hairLocksGroup = new THREE.Group();
+  hairLocksGroup.position.set(0, headCenterY + 0.075, -0.02);
+  head.add(hairLocksGroup);
+
   const lockAngles = [
     -2.95, -2.65, -2.35, -2.05, -1.78, -1.52, -1.28, -1.08,
     1.08, 1.28, 1.52, 1.78, 2.05, 2.35, 2.65, 2.95,
@@ -460,14 +475,14 @@ export function createManjulikaModel(textures: ProceduralTextureSet): ManjulikaR
     const spread = idx % 2 === 0 ? 0.018 : -0.018;
     const lengthDrop = -0.36 - (idx % 4) * 0.055;
     const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(rx * 0.72, headCenterY + 0.075, rz * 0.72 - 0.02),
-      new THREE.Vector3(rx * 1.12, headCenterY - 0.03, rz * 1.1 - 0.025),
-      new THREE.Vector3(rx * 1.32 + spread, headCenterY - 0.24, rz * 1.2 - 0.045),
-      new THREE.Vector3(rx * 1.26 - spread * 0.6, headCenterY + lengthDrop, rz * 1.12 - 0.065),
+      new THREE.Vector3(rx * 0.72, 0, rz * 0.72),
+      new THREE.Vector3(rx * 1.12, -0.105, rz * 1.1 - 0.005),
+      new THREE.Vector3(rx * 1.32 + spread, -0.315, rz * 1.2 - 0.025),
+      new THREE.Vector3(rx * 1.26 - spread * 0.6, lengthDrop - 0.075, rz * 1.12 - 0.045),
     ]);
     const radius = 0.016 + (idx % 3) * 0.0055;
     const lock = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, radius, 7, false), hairMat);
-    head.add(lock);
+    hairLocksGroup.add(lock);
   });
 
   // 5. Articulated Multi-Segment Arms with Bangles & Sculpted Fingers
@@ -568,6 +583,9 @@ export function createManjulikaModel(textures: ProceduralTextureSet): ManjulikaR
     jaw,
     leftArm,
     rightArm,
+    leftFoot,
+    rightFoot,
+    hairLocksGroup,
     torso,
     skirt,
     eyeLeft,
@@ -622,44 +640,131 @@ export function createHavanKund(textures: ProceduralTextureSet): HavanKundRig {
     roughness: 0.7,
   });
 
-  const tier1 = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.24, 2.3), stoneMat);
-  tier1.position.y = 0.12;
+  const brickMat = new THREE.MeshStandardMaterial({
+    color: 0x6e3124,
+    bumpMap: textures.sandstoneBump,
+    bumpScale: 0.025,
+    roughness: 0.88,
+    metalness: 0.03,
+  });
+
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xc9962c,
+    metalness: 0.88,
+    roughness: 0.24,
+  });
+
+  const marigoldMat = new THREE.MeshStandardMaterial({
+    color: 0xea7a14,
+    roughness: 0.85,
+  });
+
+  // Broad ceremonial stone ritual platform (vedi)
+  const platform = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.14, 2.68), stoneMat);
+  platform.position.y = 0.07;
+  platform.receiveShadow = true;
+  platform.castShadow = true;
+  group.add(platform);
+
+  // Authentic stepped traditional Indian brick/stone Hawan Kund tiers
+  const tier1 = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.22, 2.26), brickMat);
+  tier1.position.y = 0.25;
   tier1.receiveShadow = true;
   tier1.castShadow = true;
   group.add(tier1);
 
-  const tier2 = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.28, 1.75), stoneMat);
-  tier2.position.y = 0.38;
+  const tier2 = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.22, 1.78), stoneMat);
+  tier2.position.y = 0.47;
   tier2.receiveShadow = true;
   tier2.castShadow = true;
   group.add(tier2);
 
-  const rim = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.22, 1.32), stoneMat);
-  rim.position.y = 0.62;
-  rim.castShadow = true;
-  group.add(rim);
+  // Recessed hollow fire pit rim (4 brick parapet walls around the dark ash bed)
+  const rimH = 0.22;
+  const rimY = 0.69;
+  const rimSpan = 1.38;
+  const rimT = 0.2;
+  const rimN = new THREE.Mesh(new THREE.BoxGeometry(rimSpan, rimH, rimT), brickMat);
+  rimN.position.set(0, rimY, -rimSpan / 2 + rimT / 2);
+  const rimS = new THREE.Mesh(new THREE.BoxGeometry(rimSpan, rimH, rimT), brickMat);
+  rimS.position.set(0, rimY, rimSpan / 2 - rimT / 2);
+  const rimW = new THREE.Mesh(new THREE.BoxGeometry(rimT, rimH, rimSpan - rimT * 2), brickMat);
+  rimW.position.set(-rimSpan / 2 + rimT / 2, rimY, 0);
+  const rimE = new THREE.Mesh(new THREE.BoxGeometry(rimT, rimH, rimSpan - rimT * 2), brickMat);
+  rimE.position.set(rimSpan / 2 - rimT / 2, rimY, 0);
+  rimN.castShadow = rimS.castShadow = rimW.castShadow = rimE.castShadow = true;
+  group.add(rimN, rimS, rimW, rimE);
 
-  const ashBed = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.06, 0.96), darkAshMat);
-  ashBed.position.y = 0.72;
+  // Recessed charcoal ash bed & glowing ember mound
+  const ashBed = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.08, 0.98), darkAshMat);
+  ashBed.position.y = 0.61;
   group.add(ashBed);
 
+  const emberMound = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 0.08, 12), emberMat);
+  emberMound.position.y = 0.67;
+  group.add(emberMound);
+
+  // Traditional marigold ritual garland dots along the rim
+  for (let i = -2; i <= 2; i++) {
+    const off = i * 0.24;
+    const petalPositions: [number, number][] = [
+      [off, -rimSpan / 2 + 0.08],
+      [off, rimSpan / 2 - 0.08],
+      [-rimSpan / 2 + 0.08, off],
+      [rimSpan / 2 - 0.08, off],
+    ];
+    petalPositions.forEach(([px, pz]) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.036, 6, 6), marigoldMat);
+      m.position.set(px, rimY + rimH / 2 + 0.02, pz);
+      group.add(m);
+    });
+  }
+
+  // Criss-crossed sacred samidha wood fuel logs inside the recessed pit
   for (let i = 0; i < 4; i++) {
-    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.68, 8), emberMat);
-    log.position.set(0, 0.78, 0);
-    log.rotation.z = Math.PI / 2;
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.058, 0.68, 8), emberMat);
+    log.position.set(0, 0.72 + (i % 2) * 0.05, 0);
+    log.rotation.z = Math.PI / 2 + (i % 2 === 0 ? 0.14 : -0.14);
     log.rotation.y = (i * Math.PI) / 4;
     group.add(log);
   }
 
-  const flameMat = new THREE.MeshBasicMaterial({
-    color: 0xff7b1c,
+  // Small ritual brass lota & offering plate on the east side of the platform
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.14, 0.03, 12), brassMat);
+  plate.position.set(0, 0.155, 1.15);
+  group.add(plate);
+  const lota = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), brassMat);
+  lota.scale.set(1, 0.9, 1);
+  lota.position.set(0.24, 0.22, 1.12);
+  group.add(lota);
+
+  // Layered realistic additive flames (bright golden core + warm orange outer tongues)
+  const outerFlameMat = new THREE.MeshBasicMaterial({
+    color: 0xff6a14,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const coreFlameMat = new THREE.MeshBasicMaterial({
+    color: 0xffd166,
     transparent: true,
     opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
   });
   const flames: THREE.Mesh[] = [];
-  for (let i = 0; i < 4; i++) {
-    const f = new THREE.Mesh(new THREE.ConeGeometry(0.14 - i * 0.02, 0.42 + i * 0.08, 7), flameMat);
-    f.position.set((Math.random() - 0.5) * 0.18, 0.92, (Math.random() - 0.5) * 0.18);
+  for (let i = 0; i < 5; i++) {
+    const isCore = i < 2;
+    const f = new THREE.Mesh(
+      new THREE.ConeGeometry(isCore ? 0.095 : 0.15 - (i - 2) * 0.02, isCore ? 0.38 : 0.5 + (i - 2) * 0.08, 7),
+      isCore ? coreFlameMat : outerFlameMat
+    );
+    f.position.set(
+      (i === 0 ? 0 : (Math.random() - 0.5) * 0.2),
+      0.86 + (isCore ? 0.02 : 0.05),
+      (i === 0 ? 0 : (Math.random() - 0.5) * 0.2)
+    );
     group.add(f);
     flames.push(f);
   }

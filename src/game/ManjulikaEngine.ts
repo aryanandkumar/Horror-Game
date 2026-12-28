@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { HorrorAudioEngine } from './audioEngine';
+import { ManjulikaAIController } from './manjulikaAI';
 import {
-  AABB,
   buildHaveliWorld,
   DoorObject,
+  ENTRY_SEAL_SEQUENCE,
   FLOOR_HEIGHT,
   getFloorFromY,
   getRoomAt,
@@ -53,6 +54,8 @@ interface CheckpointData {
   placedRelics: ItemId[];
   unlockedDoorIds: string[];
   collectedItemIds: ItemId[];
+  solvedEntrySeals?: string[];
+  entryGateUnlocked?: boolean;
   elapsedSeconds: number;
   timesHidden: number;
   savedAt: number;
@@ -171,6 +174,8 @@ function loadCheckpointData(): CheckpointData | null {
       placedRelics: data.placedRelics as ItemId[],
       unlockedDoorIds: Array.isArray(data.unlockedDoorIds) ? data.unlockedDoorIds : [],
       collectedItemIds: Array.isArray(data.collectedItemIds) ? (data.collectedItemIds as ItemId[]) : [],
+      solvedEntrySeals: Array.isArray(data.solvedEntrySeals) ? data.solvedEntrySeals : [],
+      entryGateUnlocked: Boolean(data.entryGateUnlocked),
       elapsedSeconds: typeof data.elapsedSeconds === 'number' ? Math.max(0, data.elapsedSeconds) : 0,
       timesHidden: typeof data.timesHidden === 'number' ? Math.max(0, data.timesHidden) : 0,
       savedAt: typeof data.savedAt === 'number' ? data.savedAt : Date.now(),
@@ -217,13 +222,9 @@ const SPRINT_SPEED = 5.35;
 const GRAVITY = 18.5;
 const FIXED_DT = 1 / 60;
 const MAX_PHYSICS_STEPS = 4;
-const CAMERA_MIN_DIST = 1.45;
-const CAMERA_MAX_DIST = 3.85;
-const CAMERA_PRESETS: Record<'close' | 'normal' | 'wide', number> = {
-  close: 1.85,
-  normal: 2.55,
-  wide: 3.45,
-};
+const PITCH_MIN = -1.05;
+const PITCH_MAX = 1.05;
+const INTERACT_COOLDOWN = 0.18;
 
 // Pre-allocated math helpers (zero GC inside frame loop)
 const _v1 = new THREE.Vector3();
@@ -235,8 +236,6 @@ const _rayDir = new THREE.Vector3();
 const _camForward = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
 const _camPivot = new THREE.Vector3();
-const _shoulderPivot = new THREE.Vector3();
-const _camDesired = new THREE.Vector3();
 const _torchPos = new THREE.Vector3();
 const _torchAim = new THREE.Vector3();
 
@@ -277,13 +276,16 @@ export class ManjulikaEngine {
   private moonFill!: THREE.HemisphereLight;
   private occluderMeshes: THREE.Object3D[] = [];
   private interactableMeshes: THREE.Object3D[] = [];
+  private doorById = new Map<string, DoorObject>();
 
-  private frameId = 0;
+  private rafId = 0;
+  private timeoutId: number | null = null;
   private disposed = false;
   private webglLost = false;
   private isPageHidden = false;
   private physicsAccumulator = 0;
   private orientationTimer: number | null = null;
+  private interactCooldown = 0;
   private dustTotalCount = 0;
   private emberTotalCount = 0;
   private activeDustCount = 0;
@@ -323,8 +325,10 @@ export class ManjulikaEngine {
   private jumpscareTimer = 0;
   private victoryTimer = 0;
 
-  // Player kinematics & third-person camera state
-  private playerPos = new THREE.Vector3(0, PLAYER_EYE_Y, 4.4);
+  // Player kinematics & first-person camera state
+  private playerPos = new THREE.Vector3(0, PLAYER_EYE_Y, 41.0);
+  private solvedEntrySeals: string[] = [];
+  private entryGateUnlocked = false;
   private playerVelX = 0;
   private playerVelY = 0;
   private playerVelZ = 0;
@@ -335,9 +339,6 @@ export class ManjulikaEngine {
   private yaw = 0;
   private pitch = -0.06;
   private headBobPhase = 0;
-  private cameraPreset: 'close' | 'normal' | 'wide' = 'normal';
-  private targetCamDist = CAMERA_PRESETS.normal;
-  private currentCamDist = CAMERA_PRESETS.normal;
   private smoothPivot = new THREE.Vector3(0, 1.48, 4.4);
   private smoothCamPos = new THREE.Vector3(0.4, 2.0, 6.9);
   private camInitialized = false;
@@ -356,14 +357,8 @@ export class ManjulikaEngine {
   private centerNDC = new THREE.Vector2(0, 0);
   private currentTarget: { type: string; id?: string; label: string } | null = null;
 
-  // Manjulika AI State
-  private aiState: 'patrol' | 'investigate' | 'chase' = 'patrol';
-  private manjulikaPos = new THREE.Vector3(-12, 0, -12);
-  private manjulikaYaw = 0;
-  private currentWaypointId = 8;
-  private targetWaypointId = 6;
-  private investigatePos = new THREE.Vector3();
-  private chaseLoseTimer = 0;
+  // Manjulika AI State Machine
+  private ai = new ManjulikaAIController();
   private dangerLevel = 0;
   private lastHudEmit = 0;
 
@@ -412,7 +407,7 @@ export class ManjulikaEngine {
 
     // Camera
     const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(68, aspect, 0.1, 60);
+    this.camera = new THREE.PerspectiveCamera(68, aspect, 0.1, 95);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
@@ -427,8 +422,8 @@ export class ManjulikaEngine {
     moonKey.position.set(-4, 14, 6);
     this.scene.add(moonKey);
 
-    // Player Flashlight / Brass Torch + Soft Bounce Fill (world-space so it emits from 3D character's torch!)
-    this.flashlight = new THREE.SpotLight(0xffe4b8, 5.2, 24, Math.PI / 4.8, 0.56, 1.25);
+    // Player Flashlight / Brass Torch + Soft Bounce Fill (warm tungsten horror beam)
+    this.flashlight = new THREE.SpotLight(0xffdfad, 5.4, 26, Math.PI / 4.6, 0.62, 1.2);
     this.flashlight.castShadow = !this.isSoftwareGl && this.settings.quality === 'high';
     this.flashlight.shadow.mapSize.width = 512;
     this.flashlight.shadow.mapSize.height = 512;
@@ -436,7 +431,7 @@ export class ManjulikaEngine {
     this.flashlight.shadow.normalBias = 0.02;
     this.flashlightTarget = new THREE.Object3D();
     this.flashlightTarget.position.set(0, 1.4, -2);
-    this.flashlightBounce = new THREE.PointLight(0xffdfb0, 0.85, 5.6, 1.9);
+    this.flashlightBounce = new THREE.PointLight(0xffd7a3, 0.78, 5.8, 1.85);
     this.flashlightBounce.position.set(0, 1.4, 4.0);
     this.scene.add(this.flashlight);
     this.scene.add(this.flashlightTarget);
@@ -496,6 +491,11 @@ export class ManjulikaEngine {
     this.world = buildHaveliWorld(this.textures);
     this.scene.add(this.world.root);
 
+    this.doorById.clear();
+    for (const door of this.world.doors) {
+      this.doorById.set(door.id, door);
+    }
+
     const dustAttr = this.world.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
     const emberAttr = this.world.emberPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
     this.dustTotalCount = dustAttr.count;
@@ -535,6 +535,7 @@ export class ManjulikaEngine {
       if (!c.collected) this.interactableMeshes.push(c.interactMesh);
     });
     this.world.notes.forEach((n) => this.interactableMeshes.push(n.interactMesh));
+    this.world.entrySeals.forEach((s) => this.interactableMeshes.push(s.interactMesh));
     this.interactableMeshes.push(this.world.havanInteractMesh);
   }
 
@@ -580,6 +581,7 @@ export class ManjulikaEngine {
     if (this.world) {
       this.world.dustPoints.geometry.setDrawRange(0, this.activeDustCount);
       this.world.emberPoints.geometry.setDrawRange(0, this.activeEmberCount);
+      this.world.smokePoints.visible = quality !== 'low' && !this.isSoftwareGl;
       for (const d of this.world.diyaFlames) {
         if (d.light) d.light.visible = this.diyaLightsEnabled;
       }
@@ -630,6 +632,8 @@ export class ManjulikaEngine {
       placedRelics: [...this.placedRelics],
       unlockedDoorIds,
       collectedItemIds,
+      solvedEntrySeals: [...this.solvedEntrySeals],
+      entryGateUnlocked: this.entryGateUnlocked,
       elapsedSeconds: this.elapsedSeconds,
       timesHidden: this.timesHidden,
       savedAt: Date.now(),
@@ -685,12 +689,15 @@ export class ManjulikaEngine {
     this.touchMoveY = 0;
     this.touchSprint = false;
 
-    this.playerPos.set(0, PLAYER_EYE_Y, 4.4);
+    // Spawn outside Rajgarh Haveli facing the grand entrance facade & locked iron gate
+    this.solvedEntrySeals = [];
+    this.entryGateUnlocked = false;
+    this.playerPos.set(0, PLAYER_EYE_Y, 41.0);
     this.yaw = 0;
     this.bodyYaw = 0;
-    this.pitch = -0.04;
-    this.currentCamDist = 0;
+    this.pitch = 0.06;
     this.camInitialized = false;
+    this.interactCooldown = 0;
     this.camera.fov = 70;
     this.camera.updateProjectionMatrix();
 
@@ -698,16 +705,13 @@ export class ManjulikaEngine {
     this.applyQualitySettings(this.settings.quality);
 
     // Reset Manjulika far away in Bhandar Ghar / Natya
-    this.aiState = 'patrol';
-    this.currentWaypointId = 8;
-    this.targetWaypointId = 6;
-    this.manjulikaPos.copy(this.world.waypoints[8].pos);
-    this.manjulika.group.position.copy(this.manjulikaPos);
+    this.ai.reset(this.world.waypoints, 8, 6);
+    this.manjulika.group.position.copy(this.ai.position);
     this.manjulika.group.scale.set(1, 1, 1);
     this.manjulika.group.visible = true;
 
     this.phase = 'playing';
-    this.showToast('Explore all 3 floors, find the 4 Sacred Relics, and offer them at the Havan Kund.', 4.5);
+    this.showToast('The main gate is sealed. Read the inscriptions and activate the Three Sacred Seals.', 5.0);
     this.requestPointerLockSafe();
     this.emitHud(true);
   }
@@ -756,18 +760,34 @@ export class ManjulikaEngine {
     this.playerPos.set(saved.playerX, saved.playerY, saved.playerZ);
     this.yaw = saved.yaw;
     this.bodyYaw = saved.yaw;
-    this.pitch = THREE.MathUtils.clamp(saved.pitch, -1.25, 1.25);
-    this.currentCamDist = 0;
+    this.pitch = THREE.MathUtils.clamp(saved.pitch, PITCH_MIN, PITCH_MAX);
     this.camInitialized = false;
+    this.interactCooldown = 0;
     this.camera.fov = 70;
     this.camera.updateProjectionMatrix();
 
     this.rebuildWorld();
     this.applyQualitySettings(this.settings.quality);
 
+    // Restore Exterior Entry Seal Puzzle progress
+    this.solvedEntrySeals = Array.isArray(saved.solvedEntrySeals) ? [...saved.solvedEntrySeals] : [];
+    this.entryGateUnlocked = Boolean(saved.entryGateUnlocked);
+    this.syncEntrySealVisuals();
+    if (this.entryGateUnlocked) {
+      const mainGate = this.doorById.get('door_mukhya_dwar');
+      if (mainGate) {
+        mainGate.sealed = false;
+        mainGate.isOpen = true;
+        mainGate.targetAngle = mainGate.swingDir * (Math.PI / 2.05);
+        mainGate.currentAngle = mainGate.targetAngle;
+        mainGate.pivot.rotation.y = mainGate.currentAngle;
+        mainGate.label = 'Mukhya Dwar';
+      }
+    }
+
     // Restore unlocked doors
     for (const doorId of saved.unlockedDoorIds) {
-      const door = this.world.doors.find((d) => d.id === doorId);
+      const door = this.doorById.get(doorId);
       if (door) {
         door.lockedBy = null;
         if (door.padlockMesh) door.padlockMesh.visible = false;
@@ -797,7 +817,6 @@ export class ManjulikaEngine {
     });
 
     // Place Manjulika at a safe distant waypoint
-    this.aiState = 'patrol';
     let bestWp = this.world.waypoints[8];
     let bestDist = -1;
     for (const wp of this.world.waypoints) {
@@ -807,10 +826,8 @@ export class ManjulikaEngine {
         bestWp = wp;
       }
     }
-    this.currentWaypointId = bestWp.id;
-    this.targetWaypointId = bestWp.neighbors[0] ?? bestWp.id;
-    this.manjulikaPos.copy(bestWp.pos);
-    this.manjulika.group.position.copy(this.manjulikaPos);
+    this.ai.reset(this.world.waypoints, bestWp.id, bestWp.neighbors[0] ?? bestWp.id);
+    this.manjulika.group.position.copy(this.ai.position);
     this.manjulika.group.scale.set(1, 1, 1);
     this.manjulika.group.visible = true;
 
@@ -928,19 +945,19 @@ export class ManjulikaEngine {
     if (this.phase !== 'playing') return;
     void this.audio.unlock();
     this.talkMenuOpen = false;
-    const dist = this.manjulikaPos.distanceTo(this.playerPos);
+    const dist = this.ai.position.distanceTo(this.playerPos);
     const prox = THREE.MathUtils.clamp(1 - dist / 22, 0, 1);
     const reply = this.audio.respondToPlayer(topic, prox);
     this.showVoiceSubtitle(reply, 5.2);
 
     const playerHiddenSafe = this.isHiding && !this.sawPlayerHide;
-    if (!playerHiddenSafe && this.aiState !== 'chase') {
-      this.aiState = 'investigate';
-      this.investigatePos.set(
+    if (!playerHiddenSafe) {
+      _v1.set(
         this.playerPos.x,
         this.playerPos.y - PLAYER_EYE_Y,
         this.playerPos.z
       );
+      this.ai.notifySoundEvent(_v1);
     }
     this.requestPointerLockSafe();
     this.emitHud(true);
@@ -962,15 +979,19 @@ export class ManjulikaEngine {
     this.emitHud(true);
   }
 
-  public addLookDelta(dx: number, dy: number): void {
+  public addLookDelta(dx: number, dy: number, source: 'mouse' | 'touch' = 'touch'): void {
     if (this.phase !== 'playing' || this.activeNote || this.mapOpen || this.talkMenuOpen) return;
-    const baseSens = this.isTouchDevice ? 0.0052 : 0.0022;
-    const userSens = this.isTouchDevice
+    // Clamp extreme single-event deltas (e.g. pointer-lock spike or touch resume)
+    const clampedDx = THREE.MathUtils.clamp(dx, -180, 180);
+    const clampedDy = THREE.MathUtils.clamp(dy, -180, 180);
+    const isTouch = source === 'touch';
+    const baseSens = isTouch ? 0.0052 : 0.0022;
+    const userSens = isTouch
       ? this.settings.touchSensitivity
       : this.settings.mouseSensitivity;
     const sensitivity = baseSens * userSens;
-    this.yaw -= dx * sensitivity;
-    this.pitch -= dy * sensitivity;
+    this.yaw -= clampedDx * sensitivity;
+    this.pitch -= clampedDy * sensitivity;
 
     if (this.isHiding && this.currentAlmirah) {
       const base = this.currentAlmirah.lookAngle;
@@ -979,7 +1000,7 @@ export class ManjulikaEngine {
       this.yaw = base + clamped;
       this.pitch = THREE.MathUtils.clamp(this.pitch, -0.45, 0.45);
     } else {
-      this.pitch = THREE.MathUtils.clamp(this.pitch, -1.25, 1.25);
+      this.pitch = THREE.MathUtils.clamp(this.pitch, PITCH_MIN, PITCH_MAX);
     }
   }
 
@@ -1074,6 +1095,17 @@ export class ManjulikaEngine {
     this.audio.suspendForBackground();
   };
 
+  private cancelFrameLoop(): void {
+    if (this.rafId !== 0) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (this.timeoutId !== null) {
+      window.clearTimeout(this.timeoutId);
+      this.timeoutId = null;
+    }
+  }
+
   private onVisibilityChange = () => {
     if (document.hidden) {
       this.isPageHidden = true;
@@ -1082,8 +1114,7 @@ export class ManjulikaEngine {
         this.saveCheckpoint();
       }
       this.audio.suspendForBackground();
-      cancelAnimationFrame(this.frameId);
-      clearTimeout(this.frameId);
+      this.cancelFrameLoop();
     } else {
       this.isPageHidden = false;
       this.clock.getDelta(); // Flush huge background delta spike
@@ -1093,6 +1124,7 @@ export class ManjulikaEngine {
         this.audio.resumeFromBackground();
       }
       if (!this.disposed && !this.webglLost) {
+        this.cancelFrameLoop();
         this.tick();
       }
     }
@@ -1114,17 +1146,11 @@ export class ManjulikaEngine {
     // Camera is fixed at first-person eye level
   };
 
-  public cycleCameraPreset(): void {
-    if (this.phase !== 'playing') return;
-    this.showToast('Camera: First-Person View', 1.6);
-  }
-
   private onContextLost = (e: Event) => {
     e.preventDefault();
     this.webglLost = true;
     this.onWindowBlur();
-    cancelAnimationFrame(this.frameId);
-    clearTimeout(this.frameId);
+    this.cancelFrameLoop();
     this.emitHud(true);
   };
 
@@ -1139,6 +1165,7 @@ export class ManjulikaEngine {
     this.physicsAccumulator = 0;
     this.emitHud(true);
     if (!this.disposed && !this.isPageHidden) {
+      this.cancelFrameLoop();
       this.tick();
     }
   };
@@ -1192,24 +1219,14 @@ export class ManjulikaEngine {
       return;
     }
 
-    const sensitivity = 0.0022 * this.settings.mouseSensitivity;
-    this.yaw -= dx * sensitivity;
-    this.pitch -= dy * sensitivity;
-
-    if (this.isHiding && this.currentAlmirah) {
-      // Constrain peek angle inside Almirah
-      const base = this.currentAlmirah.lookAngle;
-      const diff = Math.atan2(Math.sin(this.yaw - base), Math.cos(this.yaw - base));
-      const clamped = THREE.MathUtils.clamp(diff, -0.58, 0.58);
-      this.yaw = base + clamped;
-      this.pitch = THREE.MathUtils.clamp(this.pitch, -0.45, 0.45);
-    } else {
-      this.pitch = THREE.MathUtils.clamp(this.pitch, -0.78, 0.92);
-    }
+    this.addLookDelta(dx, dy, 'mouse');
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
     this.keys[e.code] = true;
+
+    // Prevent key-repeat from double-triggering discrete actions or toggles
+    if (e.repeat) return;
 
     if (this.activeNote) {
       if (e.code === 'Escape' || e.code === 'KeyE') {
@@ -1256,8 +1273,6 @@ export class ManjulikaEngine {
 
     if (e.code === 'KeyF') {
       this.toggleFlashlight();
-    } else if (e.code === 'KeyC') {
-      this.cycleCameraPreset();
     } else if (e.code === 'KeyE') {
       this.triggerInteract();
     } else if (e.code === 'KeyG') {
@@ -1309,7 +1324,7 @@ export class ManjulikaEngine {
       new THREE.BoxGeometry(0.55, 0.55, 0.55),
       new THREE.MeshBasicMaterial({ visible: false })
     );
-    hit.position.copy(dropPos).add(new THREE.Vector3(0, 0.2, 0));
+    hit.position.set(dropPos.x, dropPos.y + 0.2, dropPos.z);
     hit.userData = { interactType: 'item', itemId };
     this.world.root.add(hit);
 
@@ -1326,10 +1341,11 @@ export class ManjulikaEngine {
   }
 
   public triggerInteract(): void {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.interactCooldown > 0) return;
 
     // Exit Almirah if currently hiding
     if (this.isHiding && this.currentAlmirah) {
+      this.interactCooldown = INTERACT_COOLDOWN;
       this.isHiding = false;
       this.playerPos.copy(this.currentAlmirah.exitPosition);
       this.currentAlmirah.openAmount = 1;
@@ -1343,9 +1359,10 @@ export class ManjulikaEngine {
     if (!this.currentTarget) return;
 
     const { type, id } = this.currentTarget;
+    this.interactCooldown = INTERACT_COOLDOWN;
 
     if (type === 'door' && id) {
-      const door = this.world.doors.find((d) => d.id === id);
+      const door = this.doorById.get(id);
       if (door) this.interactWithDoor(door);
     } else if (type === 'almirah' && id) {
       const alm = this.world.almirahs.find((a) => a.id === id);
@@ -1361,15 +1378,95 @@ export class ManjulikaEngine {
         }
         this.emitHud(true);
       }
+    } else if (type === 'seal' && id) {
+      this.interactWithSeal(id);
     } else if (type === 'havan') {
       this.interactWithHavan();
+    }
+  }
+
+  private syncEntrySealVisuals(): void {
+    if (!this.world) return;
+    for (const seal of this.world.entrySeals) {
+      const lit = this.solvedEntrySeals.includes(seal.id);
+      seal.activated = lit;
+      const mat = seal.runeMesh.material as THREE.MeshStandardMaterial;
+      mat.emissiveIntensity = lit ? 1.85 : 0.28;
+      seal.flameLight.intensity = lit ? 3.2 : 0.55;
+    }
+    this.world.gateIndicatorLights.forEach((orb, idx) => {
+      const mat = orb.material as THREE.MeshStandardMaterial;
+      const lit = this.solvedEntrySeals.length > idx;
+      mat.color.setHex(lit ? 0xffbf47 : 0x3b2c26);
+      mat.emissive.setHex(lit ? 0xff8c1a : 0x000000);
+      mat.emissiveIntensity = lit ? 1.8 : 0;
+    });
+  }
+
+  private interactWithSeal(sealId: string): void {
+    const seal = this.world.entrySeals.find((s) => s.id === sealId);
+    if (!seal) return;
+
+    if (this.entryGateUnlocked) {
+      this.showToast('The Three Sacred Seals are already awakened. Enter Rajgarh Haveli.', 2.6);
+      return;
+    }
+
+    if (seal.activated) {
+      this.showToast(`${seal.name} is already glowing.`, 2.0);
+      return;
+    }
+
+    const expected = ENTRY_SEAL_SEQUENCE[this.solvedEntrySeals.length];
+    if (sealId === expected) {
+      this.solvedEntrySeals.push(sealId);
+      this.syncEntrySealVisuals();
+      this.audio.playUnlockChime();
+
+      if (this.solvedEntrySeals.length >= ENTRY_SEAL_SEQUENCE.length) {
+        this.entryGateUnlocked = true;
+        const gate = this.doorById.get('door_mukhya_dwar');
+        if (gate) {
+          gate.sealed = false;
+          gate.isOpen = true;
+          gate.targetAngle = gate.swingDir * (Math.PI / 2.05);
+          gate.label = 'Mukhya Dwar';
+        }
+        this.audio.playTempleBell();
+        this.audio.playDoorCreak();
+        this.showToast(
+          'All Three Sacred Seals awakened! The iron gate of Rajgarh Haveli groans open.',
+          5.0
+        );
+      } else {
+        const remaining = ENTRY_SEAL_SEQUENCE.length - this.solvedEntrySeals.length;
+        this.showToast(
+          `${seal.name} awakened! (${this.solvedEntrySeals.length}/3 — ${remaining} left)`,
+          3.2
+        );
+      }
+      this.saveCheckpoint();
+      this.emitHud(true);
+    } else {
+      // Wrong order — rattle lock and reset sequence so the puzzle must be genuinely solved
+      this.solvedEntrySeals = [];
+      this.syncEntrySealVisuals();
+      this.audio.playLockedRattle();
+      this.showToast(
+        'Wrong order! The seals extinguish. Read the courtyard inscriptions: East Sun → West Moon → South Fire.',
+        4.2
+      );
+      this.emitHud(true);
     }
   }
 
   private interactWithDoor(door: DoorObject): void {
     if (door.sealed) {
       this.audio.playLockedRattle();
-      this.showToast('The Mukhya Dwar is sealed shut by dark tantra. Complete the Havan ritual first.', 3.2);
+      this.showToast(
+        `Mukhya Dwar is sealed (${this.solvedEntrySeals.length}/3 seals lit). Awaken Surya → Chandra → Agni outside.`,
+        3.6
+      );
       return;
     }
 
@@ -1422,7 +1519,7 @@ export class ManjulikaEngine {
     this.currentAlmirah = alm;
     this.timesHidden += 1;
     this.flashlightOn = false;
-    this.sawPlayerHide = this.aiState === 'chase' && this.canManjulikaSeePlayer();
+    this.sawPlayerHide = this.ai.isChasing() && this.canManjulikaSeePlayer();
     this.playerPos.copy(alm.hidePosition);
     this.yaw = alm.lookAngle;
     this.pitch = 0;
@@ -1536,6 +1633,7 @@ export class ManjulikaEngine {
     if (this.phase === 'playing' && !this.activeNote && !this.mapOpen && !this.talkMenuOpen) {
       this.elapsedSeconds += dt;
       if (this.graceTimer > 0) this.graceTimer = Math.max(0, this.graceTimer - dt);
+      if (this.interactCooldown > 0) this.interactCooldown = Math.max(0, this.interactCooldown - dt);
       if (this.toastTimer > 0) {
         this.toastTimer -= dt;
         if (this.toastTimer <= 0) this.toastText = null;
@@ -1560,33 +1658,20 @@ export class ManjulikaEngine {
     } else if (this.phase === 'victory') {
       this.updateVictory(dt, elapsed);
     } else if (this.phase === 'menu') {
-      // Gentle atmospheric flyover showcasing both the Havan Kund and the playable character
+      // Cinematic moonlit exterior flyover framing the monumental Rajgarh Haveli facade
       if (this.playerRig) {
-        this.playerRig.group.visible = true;
-        this.playerRig.group.position.set(0.9, 0, 3.1);
-        this.playerRig.group.rotation.y = 0.25;
-        this.playerRig.torso.rotation.x = 0;
-        this.playerRig.torso.rotation.y = Math.sin(elapsed * 0.65) * 0.04;
-        this.playerRig.rightArm.rotation.x = 0.65;
-        this.playerRig.rightForearm.rotation.x = 0.45;
-        this.playerRig.leftArm.rotation.x = -0.05 + Math.sin(elapsed * 1.1) * 0.03;
-        this.playerRig.leftLeg.rotation.x = 0;
-        this.playerRig.rightLeg.rotation.x = 0;
-        this.playerRig.leftKnee.rotation.x = 0;
-        this.playerRig.rightKnee.rotation.x = 0;
-        this.playerRig.torchLensNode.getWorldPosition(_torchPos);
-        this.flashlight.position.copy(_torchPos);
-        this.flashlightTarget.position.set(0, 1.0, 0);
-        this.flashlight.intensity = 3.8;
-        this.flashlightBounce.position.set(0.75, 1.35, 2.75);
-        this.flashlightBounce.intensity = 0.65;
+        this.playerRig.group.visible = false;
       }
-      const angle = elapsed * 0.14;
-      this.camera.position.set(Math.sin(angle) * 4.9, 2.15, Math.cos(angle) * 4.9);
-      this.camera.lookAt(0.2, 1.05, 0.8);
+      this.flashlight.intensity = 0;
+      this.flashlightBounce.intensity = 0;
+      const sway = Math.sin(elapsed * 0.16) * 6.5;
+      this.camera.position.set(sway, 4.2 + Math.sin(elapsed * 0.25) * 0.45, 36.5);
+      this.camera.lookAt(0, 4.6, 18.2);
     }
 
-    this.updateWorldAnimations(dt, elapsed);
+    if (this.phase !== 'paused') {
+      this.updateWorldAnimations(dt, elapsed);
+    }
     this.renderer.render(this.scene, this.camera);
 
     const now = performance.now();
@@ -1598,14 +1683,14 @@ export class ManjulikaEngine {
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
     } else {
-      this.frameId = requestAnimationFrame(this.tick);
+      this.rafId = requestAnimationFrame(this.tick);
     }
   };
 
   private afterDraw(cb: () => void): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     if (!gl || typeof gl.fenceSync !== 'function') {
-      this.frameId = window.setTimeout(cb, 80);
+      this.timeoutId = window.setTimeout(cb, 80);
       return;
     }
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -1614,60 +1699,13 @@ export class ManjulikaEngine {
       if (this.disposed) return;
       const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
       if (state === gl.UNSIGNALED) {
-        this.frameId = window.setTimeout(poll, 5);
+        this.timeoutId = window.setTimeout(poll, 5);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
+        this.timeoutId = window.setTimeout(cb, 80);
       }
     };
-    this.frameId = window.setTimeout(poll, 5);
-  }
-
-  private computeSafeCameraBoom(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): number {
-    this.raycaster.set(origin, dir);
-    this.raycaster.far = maxDist + 0.25;
-    const hits = this.raycaster.intersectObjects(this.occluderMeshes, false);
-
-    let safe = maxDist;
-    for (const h of hits) {
-      // Skip open door leaves so camera glides smoothly through open doorways
-      if (h.object.userData?.interactType === 'door') {
-        const door = this.world.doors.find((d) => d.id === h.object.userData.doorId);
-        if (door && door.isOpen) continue;
-      }
-      safe = Math.min(safe, Math.max(0.45, h.distance - 0.26));
-      break;
-    }
-
-    // Fast AABB corridor safety sweep to prevent clipping thin edges/frames
-    const sampleSteps = 6;
-    for (let i = 1; i <= sampleSteps; i++) {
-      const d = (safe * i) / sampleSteps;
-      const sx = origin.x + dir.x * d;
-      const sy = origin.y + dir.y * d;
-      const sz = origin.z + dir.z * d;
-      if (this.cameraCollidesAt(sx, sy, sz, 0.22)) {
-        safe = Math.max(0.48, ((i - 1) / sampleSteps) * safe);
-        break;
-      }
-    }
-
-    return safe;
-  }
-
-  private cameraCollidesAt(x: number, y: number, z: number, r: number): boolean {
-    for (const box of this.world.colliders) {
-      if (y <= box.minY || y >= box.maxY) continue;
-      if (box.id) {
-        const door = this.world.doors.find((d) => d.id === box.id);
-        if (door && door.isOpen) continue;
-      }
-      const cx = THREE.MathUtils.clamp(x, box.minX, box.maxX);
-      const cz = THREE.MathUtils.clamp(z, box.minZ, box.maxZ);
-      const distSq = (x - cx) ** 2 + (z - cz) ** 2;
-      if (distSq < r * r) return true;
-    }
-    return false;
+    this.timeoutId = window.setTimeout(poll, 5);
   }
 
   private updatePlayer(dt: number, elapsed: number): void {
@@ -1688,8 +1726,10 @@ export class ManjulikaEngine {
       if (this.flashlightBounce) {
         this.flashlightBounce.intensity = THREE.MathUtils.damp(this.flashlightBounce.intensity, 0, 12, dt);
       }
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 62, 8, dt);
-      this.camera.updateProjectionMatrix();
+      if (Math.abs(this.camera.fov - 62) > 0.05) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 62, 8, dt);
+        this.camera.updateProjectionMatrix();
+      }
       this.stamina = Math.min(100, this.stamina + 20 * dt);
       return;
     }
@@ -1828,8 +1868,6 @@ export class ManjulikaEngine {
       this.smoothCamPos.copy(this.smoothPivot);
     }
 
-    this.currentCamDist = 0;
-
     // Subtle terror camera tremble when Manjulika is very close + natural head bob
     const shake = this.dangerLevel > 0.6 ? (this.dangerLevel - 0.6) * 0.012 : 0;
     const bobOffsetY = Math.sin(this.headBobPhase) * this.bobAmp * 0.85;
@@ -1892,7 +1930,7 @@ export class ManjulikaEngine {
   }
 
   private moveWithCollision(dx: number, dz: number): void {
-    // Sub-step movement so high speeds or lag spikes can never tunnel through thin walls
+    const feetY = this.playerPos.y - PLAYER_EYE_Y;
     const total = Math.hypot(dx, dz);
     const steps = Math.max(1, Math.ceil(total / 0.14));
     const sx = dx / steps;
@@ -1900,13 +1938,13 @@ export class ManjulikaEngine {
 
     for (let i = 0; i < steps; i++) {
       const nextX = this.playerPos.x + sx;
-      if (!this.collidesAt(nextX, this.playerPos.z)) {
+      if (!this.collidesAtY(nextX, this.playerPos.z, feetY, PLAYER_RADIUS)) {
         this.playerPos.x = nextX;
       } else {
         this.playerVelX = 0;
       }
       const nextZ = this.playerPos.z + sz;
-      if (!this.collidesAt(this.playerPos.x, nextZ)) {
+      if (!this.collidesAtY(this.playerPos.x, nextZ, feetY, PLAYER_RADIUS)) {
         this.playerPos.z = nextZ;
       } else {
         this.playerVelZ = 0;
@@ -1914,17 +1952,48 @@ export class ManjulikaEngine {
     }
   }
 
+  private moveActorWithCollision = (
+    pos: THREE.Vector3,
+    dx: number,
+    dz: number,
+    radius: number
+  ): boolean => {
+    const total = Math.hypot(dx, dz);
+    const steps = Math.max(1, Math.ceil(total / 0.16));
+    const sx = dx / steps;
+    const sz = dz / steps;
+    let blocked = false;
+
+    for (let i = 0; i < steps; i++) {
+      const nextX = pos.x + sx;
+      if (!this.collidesAtY(nextX, pos.z, pos.y, radius)) {
+        pos.x = nextX;
+      } else {
+        blocked = true;
+      }
+      const nextZ = pos.z + sz;
+      if (!this.collidesAtY(pos.x, nextZ, pos.y, radius)) {
+        pos.z = nextZ;
+      } else {
+        blocked = true;
+      }
+    }
+    return blocked;
+  };
+
   private collidesAt(x: number, z: number, radiusOverride?: number): boolean {
-    const r = radiusOverride ?? PLAYER_RADIUS;
-    const feetY = this.playerPos.y - PLAYER_EYE_Y;
+    return this.collidesAtY(x, z, this.playerPos.y - PLAYER_EYE_Y, radiusOverride ?? PLAYER_RADIUS);
+  }
+
+  private collidesAtY(x: number, z: number, feetY: number, r: number): boolean {
     for (const box of this.world.colliders) {
-      // Only test colliders overlapping the player's current floor/elevation band
+      // Only test colliders overlapping the actor's current floor/elevation band
       if (feetY + 1.65 <= box.minY || feetY + 0.35 >= box.maxY) continue;
 
-      // Skip open door colliders
+      // Skip door colliders only once the door has swung far enough open to pass through
       if (box.id) {
-        const door = this.world.doors.find((d) => d.id === box.id);
-        if (door && door.isOpen) continue;
+        const door = this.doorById.get(box.id);
+        if (door && door.isOpen && Math.abs(door.currentAngle) > Math.PI * 0.34) continue;
       }
       const closestX = THREE.MathUtils.clamp(x, box.minX, box.maxX);
       const closestZ = THREE.MathUtils.clamp(z, box.minZ, box.maxZ);
@@ -1958,11 +2027,13 @@ export class ManjulikaEngine {
 
     const data = hits[0].object.userData;
     if (data.interactType === 'door') {
-      const door = this.world.doors.find((d) => d.id === data.doorId);
+      const door = this.doorById.get(data.doorId);
       if (door) {
         let label = door.isOpen ? `[E] Close ${door.label}` : `[E] Open ${door.label}`;
         if (door.sealed) {
-          label = `Sealed — Complete the Havan Exorcism to Escape`;
+          label = `Sealed (${this.solvedEntrySeals.length}/3 Seals) — Awaken the Three Sacred Seals outside`;
+        } else if (door.secret && !door.isOpen) {
+          label = `[E] Reveal ${door.label}`;
         } else if (door.lockedBy) {
           const hasKey = this.inventory.includes(door.lockedBy);
           label = hasKey
@@ -1990,6 +2061,16 @@ export class ManjulikaEngine {
       this.currentTarget = { type: 'note', id: data.noteId, label };
       this.promptText = label;
       return;
+    } else if (data.interactType === 'seal') {
+      const seal = this.world.entrySeals.find((s) => s.id === data.sealId);
+      if (seal) {
+        const label = seal.activated
+          ? `${seal.name} (Awakened)`
+          : `[E] Activate ${seal.name}`;
+        this.currentTarget = { type: 'seal', id: seal.id, label };
+        this.promptText = label;
+        return;
+      }
     } else if (data.interactType === 'havan') {
       let label = `Havan Kund (${this.placedRelics.length}/4 Relics Offered)`;
       if (this.placedRelics.length >= 4) {
@@ -2007,11 +2088,13 @@ export class ManjulikaEngine {
     this.promptText = null;
   }
 
-  private canManjulikaSeePlayer(): boolean {
+  private canManjulikaSeePlayer = (): boolean => {
+    // Keep Manjulika strictly inside the haveli while the player explores the exterior grounds
+    if (this.playerPos.z > 18.0) return false;
     const playerFeetY = this.playerPos.y - PLAYER_EYE_Y;
-    if (Math.abs(this.manjulikaPos.y - playerFeetY) > 2.3) return false;
+    if (Math.abs(this.ai.position.y - playerFeetY) > 2.3) return false;
 
-    _rayOrigin.set(this.manjulikaPos.x, this.manjulikaPos.y + 1.55, this.manjulikaPos.z);
+    _rayOrigin.set(this.ai.position.x, this.ai.position.y + 1.55, this.ai.position.z);
     _v1.set(this.playerPos.x, this.playerPos.y - 0.12, this.playerPos.z);
     const dist = _rayOrigin.distanceTo(_v1);
     const maxSight = this.flashlightOn ? 14.5 : 8.2;
@@ -2022,211 +2105,42 @@ export class ManjulikaEngine {
     this.raycaster.far = dist - 0.25;
     const hits = this.raycaster.intersectObjects(this.occluderMeshes, false);
 
-    // Check if any hit belongs to an open door (ignore open doors)
+    // Check if any hit belongs to a door swung wide enough open (ignore open doors)
     for (const h of hits) {
       if (h.object.userData?.interactType === 'door') {
-        const door = this.world.doors.find((d) => d.id === h.object.userData.doorId);
-        if (door && door.isOpen) continue;
+        const door = this.doorById.get(h.object.userData.doorId);
+        if (door && door.isOpen && Math.abs(door.currentAngle) > Math.PI * 0.34) continue;
       }
       return false;
     }
     return true;
-  }
+  };
 
-  private findNextWaypointTowards(goalPos: THREE.Vector3): number {
-    // Find nearest waypoint to Manjulika & nearest to goal (3D distance across floors)
-    const wps = this.world.waypoints;
-    let startId = this.currentWaypointId;
-    let bestStartDist = Infinity;
-    let goalId = 0;
-    let bestGoalDist = Infinity;
-
-    for (const wp of wps) {
-      const ds = wp.pos.distanceToSquared(this.manjulikaPos);
-      if (ds < bestStartDist) {
-        bestStartDist = ds;
-        startId = wp.id;
-      }
-      const dg = wp.pos.distanceToSquared(goalPos);
-      if (dg < bestGoalDist) {
-        bestGoalDist = dg;
-        goalId = wp.id;
-      }
-    }
-
-    if (startId === goalId) return goalId;
-
-    // BFS shortest path across Ground Floor, First Floor, and Basement
-    const queue: number[][] = [[startId]];
-    const visited = new Set<number>([startId]);
-
-    while (queue.length > 0) {
-      const path = queue.shift()!;
-      const curr = path[path.length - 1];
-      if (curr === goalId) {
-        return path[1] ?? goalId;
-      }
-      for (const next of wps[curr].neighbors) {
-        if (!visited.has(next)) {
-          visited.add(next);
-          queue.push([...path, next]);
-        }
-      }
-    }
-    return startId;
-  }
-
-  private isWaypointDoorLocked(wp: WaypointNode): boolean {
+  private isWaypointDoorLocked = (wp: WaypointNode): boolean => {
     if (wp.room === 'shayan') {
-      const d = this.world.doors.find((door) => door.id === 'door_shayan');
-      return Boolean(d?.lockedBy);
+      return Boolean(this.doorById.get('door_shayan')?.lockedBy);
     }
     if (wp.room === 'sanctum') {
-      const d = this.world.doors.find((door) => door.id === 'door_sanctum');
-      return Boolean(d?.lockedBy);
+      return Boolean(this.doorById.get('door_sanctum')?.lockedBy);
     }
     if (wp.room === 'kala_jadu') {
-      const d = this.world.doors.find((door) => door.id === 'door_base_kalajadu');
-      return Boolean(d?.lockedBy);
+      return Boolean(this.doorById.get('door_base_kalajadu')?.lockedBy);
     }
     return false;
-  }
+  };
 
   private updateManjulikaAI(dt: number, elapsed: number): void {
     const playerFeetY = this.playerPos.y - PLAYER_EYE_Y;
-    const horizDist = Math.hypot(
-      this.manjulikaPos.x - this.playerPos.x,
-      this.manjulikaPos.z - this.playerPos.z
-    );
-    const vertDist = Math.abs(this.manjulikaPos.y - playerFeetY);
-    const distToPlayer = Math.hypot(horizDist, vertDist);
-
+    const playerSpeed = Math.hypot(this.playerVelX, this.playerVelZ);
     const playerHiddenSafe = this.isHiding && !this.sawPlayerHide;
-    const canSee = !playerHiddenSafe && this.graceTimer <= 0 && this.canManjulikaSeePlayer();
+    const isSprinting = !this.isHiding && playerSpeed > WALK_SPEED + 0.4;
 
-    const isSprinting =
-      !this.isHiding &&
-      Math.hypot(this.playerVelX, this.playerVelZ) > WALK_SPEED + 0.4;
-
-    const prevState = this.aiState;
-    if (canSee) {
-      this.aiState = 'chase';
-      this.chaseLoseTimer = 4.2;
-      this.investigatePos.set(this.playerPos.x, playerFeetY, this.playerPos.z);
-    } else if (this.aiState === 'chase') {
-      this.chaseLoseTimer -= dt;
-      if (this.chaseLoseTimer <= 0 || playerHiddenSafe) {
-        this.aiState = 'patrol';
-      }
-    } else if (isSprinting && distToPlayer < 11.5 && !playerHiddenSafe && this.graceTimer <= 0) {
-      this.aiState = 'investigate';
-      this.investigatePos.set(this.playerPos.x, playerFeetY, this.playerPos.z);
-    }
-
-    // Proximity, Directional 3D Voice Panning, Crying & Spoken Dialogue cues
-    const prox = THREE.MathUtils.clamp(1 - distToPlayer / 20, 0, 1);
-    const dxToGhost = this.manjulikaPos.x - this.playerPos.x;
-    const dzToGhost = this.manjulikaPos.z - this.playerPos.z;
-    const rightX = Math.cos(this.yaw);
-    const rightZ = -Math.sin(this.yaw);
-    const pan = horizDist > 0.2 ? (dxToGhost * rightX + dzToGhost * rightZ) / horizDist : 0;
-    this.audio.setSpatialListener(pan, prox);
-
-    this.dangerLevel = this.aiState === 'chase' ? Math.max(0.65, prox) : prox * 0.85;
-    this.audio.playGhungroo(prox, this.aiState === 'chase');
-    this.audio.playHeartbeat(this.dangerLevel);
-
-    if (prevState !== 'chase' && this.aiState === 'chase') {
-      const chaseLine = this.audio.speakManjulika('chase', prox, true);
-      this.showVoiceSubtitle(chaseLine, 4.2);
-    } else if (this.isHiding && distToPlayer < 6.5 && Math.random() < 0.025) {
-      const hideLine = this.audio.speakManjulika('hiding_near', prox, false);
-      this.showVoiceSubtitle(hideLine, 4.4);
-    } else {
-      const crySub = this.audio.maybePlayCrying(prox, this.aiState === 'chase');
-      if (crySub && !this.voiceSubtitle) {
-        this.showVoiceSubtitle(crySub, 3.4);
-      }
-      if (prox > 0.16 && Math.random() < 0.008) {
-        const patrolLine = this.audio.speakManjulika('patrol', prox, false);
-        this.showVoiceSubtitle(patrolLine, 4.4);
-      }
-    }
-
-    // Steering target
-    const patrolSpeed = this.difficulty === 'nightmare' ? 2.65 : 2.15;
-    const chaseSpeed = this.difficulty === 'nightmare' ? 4.25 : 3.65;
-    let moveSpeed = patrolSpeed;
-    let targetPos = this.world.waypoints[this.targetWaypointId].pos;
-
-    if (this.aiState === 'chase') {
-      moveSpeed = chaseSpeed;
-      if (canSee) {
-        targetPos = _v2.set(this.playerPos.x, playerFeetY, this.playerPos.z);
-      } else {
-        const nextId = this.findNextWaypointTowards(this.investigatePos);
-        targetPos = this.world.waypoints[nextId].pos;
-      }
-    } else if (this.aiState === 'investigate') {
-      moveSpeed = patrolSpeed * 1.25;
-      const nextId = this.findNextWaypointTowards(this.investigatePos);
-      targetPos = this.world.waypoints[nextId].pos;
-      if (this.manjulikaPos.distanceTo(this.investigatePos) < 1.8) {
-        this.aiState = 'patrol';
-      }
-    } else {
-      // Patrol along connected unlocked waypoints across all 3 floors
-      const targetWp = this.world.waypoints[this.targetWaypointId];
-      if (this.manjulikaPos.distanceTo(targetWp.pos) < 0.8) {
-        this.currentWaypointId = this.targetWaypointId;
-        const currWp = this.world.waypoints[this.currentWaypointId];
-        const unlockedNeighbors = currWp.neighbors.filter(
-          (nid) => !this.isWaypointDoorLocked(this.world.waypoints[nid])
-        );
-        const pool = unlockedNeighbors.length > 0 ? unlockedNeighbors : currWp.neighbors;
-        this.targetWaypointId = pool[Math.floor(Math.random() * pool.length)];
-      }
-    }
-
-    // Move Manjulika horizontally toward targetPos and follow stairs/floor elevation
-    const dx = targetPos.x - this.manjulikaPos.x;
-    const dz = targetPos.z - this.manjulikaPos.z;
-    const horizStep = Math.hypot(dx, dz);
-    if (horizStep > 0.05) {
-      const step = Math.min(horizStep, moveSpeed * dt);
-      this.manjulikaPos.x += (dx / horizStep) * step;
-      this.manjulikaPos.z += (dz / horizStep) * step;
-      const desiredYaw = Math.atan2(dx, dz);
-      const diff = Math.atan2(Math.sin(desiredYaw - this.manjulikaYaw), Math.cos(desiredYaw - this.manjulikaYaw));
-      this.manjulikaYaw += diff * Math.min(1, 7 * dt);
-    }
-
-    const stairElevation = getWalkableElevation(
-      this.manjulikaPos.x,
-      this.manjulikaPos.z,
-      this.manjulikaPos.y
-    );
-    const desiredY =
-      Math.abs(stairElevation - this.manjulikaPos.y) > 0.05 ? stairElevation : targetPos.y;
-    this.manjulikaPos.y = THREE.MathUtils.damp(this.manjulikaPos.y, desiredY, 10, dt);
-
-    // Gently deflect Manjulika around the central Havan Kund so she never clips through the stone altar
-    if (Math.abs(this.manjulikaPos.y) < 1.2) {
-      const hDist = Math.hypot(this.manjulikaPos.x, this.manjulikaPos.z);
-      const minAltarRadius = 1.62;
-      if (hDist > 0.001 && hDist < minAltarRadius) {
-        const push = minAltarRadius / hDist;
-        this.manjulikaPos.x *= push;
-        this.manjulikaPos.z *= push;
-      }
-    }
-
-    // Auto-open unlocked closed doors on Manjulika's current floor (check door center, not hinge pivot)
+    // Auto-open unlocked non-secret closed doors near Manjulika BEFORE moving so she passes through cleanly
     for (const door of this.world.doors) {
-      if (!door.isOpen && !door.lockedBy && !door.sealed) {
+      if (!door.isOpen && !door.lockedBy && !door.sealed && !door.secret) {
         const doorFloorY = door.floor * FLOOR_HEIGHT;
-        if (Math.abs(this.manjulikaPos.y - doorFloorY) < 1.8) {
-          if (Math.hypot(this.manjulikaPos.x - door.x, this.manjulikaPos.z - door.z) < 1.65) {
+        if (Math.abs(this.ai.position.y - doorFloorY) < 1.8) {
+          if (Math.hypot(this.ai.position.x - door.x, this.ai.position.z - door.z) < 1.75) {
             door.isOpen = true;
             door.targetAngle = door.swingDir * (Math.PI / 2.1);
             this.audio.playDoorCreak();
@@ -2235,42 +2149,206 @@ export class ManjulikaEngine {
       }
     }
 
-    // Animate Manjulika rig (ghostly float, head twitch, blinking lids, speaking jaw, outstretched claws)
-    const chaseIntensity = this.aiState === 'chase' ? 1 : 0.35;
+    const result = this.ai.update({
+      dt,
+      elapsed,
+      difficulty: this.difficulty,
+      playerPos: this.playerPos,
+      playerFeetY,
+      playerSpeed,
+      isSprinting,
+      isHiding: this.isHiding,
+      playerHiddenSafe,
+      graceTimer: this.graceTimer,
+      waypoints: this.world.waypoints,
+      isWaypointLocked: this.isWaypointDoorLocked,
+      checkLineOfSight: this.canManjulikaSeePlayer,
+      moveWithCollision: this.moveActorWithCollision,
+      getWalkableElevation,
+    });
+
+    // Proximity, Directional 3D Voice Panning, Crying & Spoken Dialogue cues
+    const dxToGhost = this.ai.position.x - this.playerPos.x;
+    const dzToGhost = this.ai.position.z - this.playerPos.z;
+    const rightX = Math.cos(this.yaw);
+    const rightZ = -Math.sin(this.yaw);
+    const pan =
+      result.horizDist > 0.2
+        ? (dxToGhost * rightX + dzToGhost * rightZ) / result.horizDist
+        : 0;
+    this.audio.setSpatialListener(pan, result.proximity);
+
+    this.dangerLevel = result.dangerLevel;
+    this.audio.playGhungroo(result.proximity, result.isChasing);
+    this.audio.playHeartbeat(this.dangerLevel);
+
+    if (result.justEnteredChase) {
+      const chaseLine = this.audio.speakManjulika('chase', result.proximity, true);
+      this.showVoiceSubtitle(chaseLine, 4.2);
+    } else if (result.shouldTriggerHideLine) {
+      const hideLine = this.audio.speakManjulika('hiding_near', result.proximity, false);
+      this.showVoiceSubtitle(hideLine, 4.4);
+    } else {
+      const crySub = this.audio.maybePlayCrying(result.proximity, result.isChasing);
+      if (crySub && !this.voiceSubtitle) {
+        this.showVoiceSubtitle(crySub, 3.4);
+      }
+      if (result.shouldTriggerPatrolLine) {
+        const patrolLine = this.audio.speakManjulika('patrol', result.proximity, false);
+        this.showVoiceSubtitle(patrolLine, 4.4);
+      }
+    }
+
+    // Blended Organic Human Animation (Idle / Stalking Walk / Detection / Search / Chase)
+    const speedBlend = result.moveSpeedNorm;
+    const strideFreq = result.isChasing ? 9.2 : 5.4;
+    const stride = Math.sin(elapsed * strideFreq) * speedBlend;
+    const breath = Math.sin(elapsed * 2.05);
+
+    const targetBodyLean =
+      result.isChasing
+        ? 0.24
+        : result.state === 'detection'
+          ? 0.14
+          : result.state === 'search'
+            ? 0.08
+            : speedBlend * 0.11;
+    const targetHipSway = stride * (result.isChasing ? 0.065 : 0.042);
+
     this.manjulika.group.position.set(
-      this.manjulikaPos.x,
-      this.manjulikaPos.y + 0.04 + Math.sin(elapsed * 4.5) * 0.035,
-      this.manjulikaPos.z
+      this.ai.position.x,
+      this.ai.position.y + 0.02 + Math.abs(stride) * 0.032 + breath * 0.012,
+      this.ai.position.z
     );
-    this.manjulika.group.rotation.y = this.manjulikaYaw;
-    this.manjulika.head.rotation.z =
-      Math.sin(elapsed * 7.2) * 0.14 * chaseIntensity + Math.sin(elapsed * 1.9) * 0.1;
-    this.manjulika.head.rotation.x = Math.sin(elapsed * 2.1) * 0.05;
+    this.manjulika.group.rotation.y = this.ai.yaw;
 
-    // Jaw opens eerily when speaking/weeping or chasing
+    // Torso breathing, forward predator lean & natural hip counter-twist
+    this.manjulika.torso.rotation.x = THREE.MathUtils.damp(
+      this.manjulika.torso.rotation.x,
+      targetBodyLean + breath * 0.018,
+      7.5,
+      dt
+    );
+    this.manjulika.torso.rotation.z = THREE.MathUtils.damp(
+      this.manjulika.torso.rotation.z,
+      targetHipSway,
+      8.0,
+      dt
+    );
+    this.manjulika.torso.rotation.y = THREE.MathUtils.damp(
+      this.manjulika.torso.rotation.y,
+      -stride * 0.11,
+      8.0,
+      dt
+    );
+
+    // Subtle flowing saree skirt sway matching stride
+    this.manjulika.skirt.rotation.z = THREE.MathUtils.damp(
+      this.manjulika.skirt.rotation.z,
+      -targetHipSway * 0.8,
+      9.0,
+      dt
+    );
+    this.manjulika.skirt.rotation.x = THREE.MathUtils.damp(
+      this.manjulika.skirt.rotation.x,
+      -targetBodyLean * 0.45,
+      8.0,
+      dt
+    );
+
+    // Secondary foot stepping motion synchronized with stride beneath saree hem
+    this.manjulika.leftFoot.rotation.x = THREE.MathUtils.damp(
+      this.manjulika.leftFoot.rotation.x,
+      stride * 0.42,
+      10.0,
+      dt
+    );
+    this.manjulika.rightFoot.rotation.x = THREE.MathUtils.damp(
+      this.manjulika.rightFoot.rotation.x,
+      -stride * 0.42,
+      10.0,
+      dt
+    );
+
+    // Lightweight secondary hair-lock sway responding to motion & breathing
+    this.manjulika.hairLocksGroup.rotation.x = THREE.MathUtils.damp(
+      this.manjulika.hairLocksGroup.rotation.x,
+      0.06 + speedBlend * 0.14 + Math.abs(stride) * 0.06,
+      6.5,
+      dt
+    );
+    this.manjulika.hairLocksGroup.rotation.z = THREE.MathUtils.damp(
+      this.manjulika.hairLocksGroup.rotation.z,
+      -targetHipSway * 1.15 + breath * 0.02,
+      6.0,
+      dt
+    );
+
+    // Head motion: calm eerie tilt when patrolling/idle, scanning left-right when searching, locked gaze in chase
+    const targetHeadZ =
+      result.state === 'search'
+        ? Math.sin(elapsed * 1.4) * 0.16
+        : result.isChasing
+          ? Math.sin(elapsed * 4.1) * 0.08 + 0.09
+          : Math.sin(elapsed * 0.9) * 0.09;
+    const targetHeadY =
+      result.state === 'search'
+        ? Math.sin(elapsed * 1.85) * 0.58
+        : result.state === 'idle'
+          ? Math.sin(elapsed * 0.75) * 0.28
+          : stride * 0.05;
+    const targetHeadX =
+      result.isChasing ? -0.14 : result.state === 'detection' ? -0.06 : 0.04 + breath * 0.025;
+
+    this.manjulika.head.rotation.z = THREE.MathUtils.damp(this.manjulika.head.rotation.z, targetHeadZ, 6.5, dt);
+    this.manjulika.head.rotation.y = THREE.MathUtils.damp(this.manjulika.head.rotation.y, targetHeadY, 6.0, dt);
+    this.manjulika.head.rotation.x = THREE.MathUtils.damp(this.manjulika.head.rotation.x, targetHeadX, 6.5, dt);
+
+    // Jaw opens eerily when speaking/weeping or lunging in chase
     const isTalking = this.audio.isSpeaking();
-    const targetJawY =
-      this.aiState === 'chase'
-        ? 1.15 + Math.abs(Math.sin(elapsed * 12)) * 0.85
-        : isTalking
-          ? 0.72 + Math.abs(Math.sin(elapsed * 10.5)) * 0.68
-          : 0.48 + Math.sin(elapsed * 1.8) * 0.08;
-    this.manjulika.jaw.scale.y = THREE.MathUtils.damp(this.manjulika.jaw.scale.y, targetJawY, 16, dt);
+    const targetJawY = result.isChasing
+      ? 1.15 + Math.abs(Math.sin(elapsed * 10.5)) * 0.75
+      : isTalking
+        ? 0.72 + Math.abs(Math.sin(elapsed * 10.5)) * 0.68
+        : 0.46 + breath * 0.04;
+    this.manjulika.jaw.scale.y = THREE.MathUtils.damp(this.manjulika.jaw.scale.y, targetJawY, 14, dt);
 
-    // Subtle natural blinking (wider staring eyes while chasing)
+    // Subtle natural blinking (wider staring eyes while chasing or detecting)
     const blinkCycle = elapsed % 3.6;
-    const isBlinking = this.aiState !== 'chase' && blinkCycle > 3.44;
-    const targetLidRot = this.aiState === 'chase' ? -1.12 : isBlinking ? 0.05 : -0.78;
+    const isBlinking = !result.isChasing && result.state !== 'detection' && blinkCycle > 3.44;
+    const targetLidRot =
+      result.isChasing || result.state === 'detection' ? -1.12 : isBlinking ? 0.05 : -0.78;
     for (const lid of this.manjulika.eyelids) {
       lid.rotation.x = THREE.MathUtils.damp(lid.rotation.x, targetLidRot, 24, dt);
     }
 
-    this.manjulika.leftArm.rotation.x = -0.55 - Math.sin(elapsed * 6) * 0.18 * chaseIntensity;
-    this.manjulika.rightArm.rotation.x = -0.55 + Math.sin(elapsed * 6) * 0.18 * chaseIntensity;
-    this.manjulika.auraLight.intensity = this.aiState === 'chase' ? 2.4 : 1.1;
+    // Blended organic arm poses (relaxed eerie droop when idle/patrolling, reaching claws when chasing)
+    const targetLeftArmX = result.isChasing
+      ? -1.08 - stride * 0.28
+      : result.state === 'detection'
+        ? -0.72
+        : -0.18 + stride * 0.24 + breath * 0.03;
+    const targetRightArmX = result.isChasing
+      ? -1.14 + stride * 0.28
+      : result.state === 'detection'
+        ? -0.68
+        : -0.22 - stride * 0.24 - breath * 0.03;
+    const targetLeftArmZ = result.isChasing ? 0.18 : 0.08 + breath * 0.025;
+    const targetRightArmZ = result.isChasing ? -0.18 : -0.08 - breath * 0.025;
+
+    this.manjulika.leftArm.rotation.x = THREE.MathUtils.damp(this.manjulika.leftArm.rotation.x, targetLeftArmX, 8.5, dt);
+    this.manjulika.rightArm.rotation.x = THREE.MathUtils.damp(this.manjulika.rightArm.rotation.x, targetRightArmX, 8.5, dt);
+    this.manjulika.leftArm.rotation.z = THREE.MathUtils.damp(this.manjulika.leftArm.rotation.z, targetLeftArmZ, 7.0, dt);
+    this.manjulika.rightArm.rotation.z = THREE.MathUtils.damp(this.manjulika.rightArm.rotation.z, targetRightArmZ, 7.0, dt);
+    this.manjulika.auraLight.intensity = THREE.MathUtils.damp(
+      this.manjulika.auraLight.intensity,
+      result.isChasing ? 2.4 : result.state === 'detection' ? 1.85 : 1.1,
+      6.0,
+      dt
+    );
 
     // Catch check (must be on same floor / elevation band)
-    if (horizDist < 1.15 && vertDist < 1.5 && !playerHiddenSafe && this.graceTimer <= 0) {
+    if (result.caughtPlayer) {
       this.triggerJumpscare();
     }
   }
@@ -2334,13 +2412,10 @@ export class ManjulikaEngine {
         this.yaw = 0;
         this.bodyYaw = 0;
         this.pitch = -0.04;
-        this.currentCamDist = 0;
         this.camInitialized = false;
+        this.interactCooldown = 0;
         if (this.playerRig) this.playerRig.group.visible = false;
-        this.aiState = 'patrol';
-        this.currentWaypointId = 8;
-        this.targetWaypointId = 6;
-        this.manjulikaPos.copy(this.world.waypoints[8].pos);
+        this.ai.reset(this.world.waypoints, 8, 6);
         this.showToast(`You barely escaped! ${this.prana} Prana remaining.`, 3.5);
         this.emitHud(true);
       }
@@ -2363,6 +2438,9 @@ export class ManjulikaEngine {
   }
 
   private getCurrentObjectiveText(): string {
+    if (!this.entryGateUnlocked) {
+      return `Unlock the main gate: awaken the Three Sacred Seals (${this.solvedEntrySeals.length}/3)`;
+    }
     if (this.placedRelics.length >= 4) {
       return 'Return to Central Aangan and ignite the Havan Kund';
     }
@@ -2437,14 +2515,37 @@ export class ManjulikaEngine {
     }
     emberAttr.needsUpdate = emberLimit > 0;
 
-    // Eerie subtle fog thickening & crimson tint when Manjulika draws near
+    // Gentle rising sacred smoke above the Hawan Kund (skip on low quality)
+    if (this.world.smokePoints.visible) {
+      const smokeAttr = this.world.smokePoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < smokeAttr.count; i++) {
+        let sy = smokeAttr.getY(i) + dt * 0.42;
+        if (sy > 4.4) sy = 1.0;
+        const sx = smokeAttr.getX(i) + Math.sin(elapsed * 0.8 + i) * dt * 0.1;
+        const sz = smokeAttr.getZ(i) + Math.cos(elapsed * 0.7 + i) * dt * 0.1;
+        smokeAttr.setXYZ(i, sx, sy, sz);
+      }
+      smokeAttr.needsUpdate = true;
+    }
+
+    // Subtle floating rotation on exterior entry seal crystals
+    for (let i = 0; i < this.world.entrySeals.length; i++) {
+      const seal = this.world.entrySeals[i];
+      seal.runeMesh.rotation.y = elapsed * (seal.activated ? 2.2 : 0.75) + i;
+      seal.runeMesh.position.y = 1.56 + Math.sin(elapsed * 2.2 + i) * 0.06;
+    }
+
+    // Eerie subtle fog: lighter moonlit haze outdoors, denser horror atmosphere inside
     const fog = this.scene.fog as THREE.FogExp2 | null;
     if (fog && this.phase === 'playing') {
-      const targetDensity = 0.056 + this.dangerLevel * 0.028;
-      fog.density = THREE.MathUtils.damp(fog.density, targetDensity, 3.5, dt);
-      const r = 0.024 + this.dangerLevel * 0.065;
-      const g = 0.020 - this.dangerLevel * 0.008;
-      const b = 0.031 - this.dangerLevel * 0.012;
+      const isOutdoors = this.playerPos.z > 18.2;
+      const targetDensity = isOutdoors
+        ? 0.021
+        : 0.056 + this.dangerLevel * 0.028;
+      fog.density = THREE.MathUtils.damp(fog.density, targetDensity, 3.2, dt);
+      const r = isOutdoors ? 0.036 : 0.024 + this.dangerLevel * 0.065;
+      const g = isOutdoors ? 0.044 : 0.020 - this.dangerLevel * 0.008;
+      const b = isOutdoors ? 0.072 : 0.031 - this.dangerLevel * 0.012;
       fog.color.setRGB(r, g, b);
     }
 
@@ -2504,7 +2605,7 @@ export class ManjulikaEngine {
       voiceSubtitle: this.voiceSubtitle,
       activeNote: this.activeNote,
       dangerLevel: this.dangerLevel,
-      manjulikaChasing: this.aiState === 'chase',
+      manjulikaChasing: this.ai.isChasing(),
       elapsedSeconds: this.elapsedSeconds,
       timesHidden: this.timesHidden,
       muted: this.audio.isMuted(),
@@ -2518,13 +2619,13 @@ export class ManjulikaEngine {
 
   public dispose(): void {
     this.disposed = true;
-    cancelAnimationFrame(this.frameId);
-    clearTimeout(this.frameId);
+    this.cancelFrameLoop();
     if (this.orientationTimer !== null) {
       window.clearTimeout(this.orientationTimer);
       this.orientationTimer = null;
     }
     this.unbindEvents();
+    this.doorById.clear();
     if (this.world) this.disposeObject3D(this.world.root);
     if (this.manjulika) this.disposeObject3D(this.manjulika.group);
     if (this.playerRig) this.disposeObject3D(this.playerRig.group);

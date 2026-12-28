@@ -119,10 +119,6 @@ export function App() {
     engineRef.current?.dropSelectedItem();
   }, []);
 
-  const handleCycleCamera = useCallback(() => {
-    engineRef.current?.cycleCameraPreset();
-  }, []);
-
   const handleUpdateSettings = useCallback((partial: Partial<GameSettings>) => {
     engineRef.current?.updateSettings(partial);
   }, []);
@@ -208,7 +204,6 @@ export function App() {
           onTouchSprint={handleTouchSprint}
           onToggleFlashlight={handleToggleFlashlight}
           onDropItem={handleDropItem}
-          onCycleCamera={handleCycleCamera}
           onOpenSettings={() => setSettingsOpen(true)}
           onRestart={handleStart}
           onSaveCheckpoint={handleSaveCheckpoint}

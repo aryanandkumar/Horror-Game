@@ -19,10 +19,18 @@ interface NodeLikeRes {
 }
 
 // Per-instance cache & serialization to prevent concurrent Gemini TTS rate-limit bursts
-const voiceCache = new Map<string, string>();
-const inFlightTts = new Map<string, Promise<string | null>>();
+interface CachedVoiceEntry {
+  audioBase64: string;
+  mimeType: string;
+}
+const voiceCache = new Map<string, CachedVoiceEntry>();
+const inFlightTts = new Map<string, Promise<CachedVoiceEntry | null>>();
 let ttsQueue: Promise<void> = Promise.resolve();
 let rateLimitedUntil = 0;
+
+function makeCacheKey(lineId: string, language: string, text: string, style: string): string {
+  return `${lineId}::${language}::${text}::${style}`;
+}
 
 function enqueueTts<T>(fn: () => Promise<T>): Promise<T> {
   const run = ttsQueue.then(fn, fn);
@@ -79,9 +87,10 @@ export default async function handler(req: NodeLikeReq, res: NodeLikeRes): Promi
     return;
   }
 
-  const cached = voiceCache.get(lineId);
+  const cacheKey = makeCacheKey(lineId, language, text, style);
+  const cached = voiceCache.get(cacheKey);
   if (cached) {
-    res.status(200).json({ audioBase64: cached, mimeType: 'audio/wav', cached: true });
+    res.status(200).json({ audioBase64: cached.audioBase64, mimeType: cached.mimeType, cached: true });
     return;
   }
 
@@ -109,10 +118,10 @@ export default async function handler(req: NodeLikeReq, res: NodeLikeRes): Promi
   });
 
   try {
-    let pending = inFlightTts.get(lineId);
+    let pending = inFlightTts.get(cacheKey);
     if (!pending) {
       pending = enqueueTts(async () => {
-        const again = voiceCache.get(lineId);
+        const again = voiceCache.get(cacheKey);
         if (again) return again;
         if (Date.now() < rateLimitedUntil) return null;
 
@@ -142,19 +151,25 @@ export default async function handler(req: NodeLikeReq, res: NodeLikeRes): Promi
           store: false,
         });
 
-        const audioData = interaction.output_audio?.data ?? null;
+        const outputAudio = interaction.output_audio as { data?: string; mime_type?: string } | undefined;
+        const audioData = outputAudio?.data ?? null;
         if (audioData) {
-          voiceCache.set(lineId, audioData);
+          const entry: CachedVoiceEntry = {
+            audioBase64: audioData,
+            mimeType: outputAudio?.mime_type || 'audio/wav',
+          };
+          voiceCache.set(cacheKey, entry);
+          return entry;
         }
-        return audioData;
+        return null;
       }).finally(() => {
-        inFlightTts.delete(lineId);
+        inFlightTts.delete(cacheKey);
       });
-      inFlightTts.set(lineId, pending);
+      inFlightTts.set(cacheKey, pending);
     }
 
-    const audioData = await pending;
-    if (!audioData) {
+    const result = await pending;
+    if (!result) {
       if (Date.now() < rateLimitedUntil) {
         res.status(429).json({ error: 'TTS rate limit cooldown active' });
         return;
@@ -163,7 +178,7 @@ export default async function handler(req: NodeLikeReq, res: NodeLikeRes): Promi
       return;
     }
 
-    res.status(200).json({ audioBase64: audioData, mimeType: 'audio/wav', cached: false });
+    res.status(200).json({ audioBase64: result.audioBase64, mimeType: result.mimeType, cached: false });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'TTS generation failed';
     if (/429|rate limit|quota/i.test(message)) {

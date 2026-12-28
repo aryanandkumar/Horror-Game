@@ -42,7 +42,6 @@ interface GameHUDProps {
   onTouchSprint: (active: boolean) => void;
   onToggleFlashlight: () => void;
   onDropItem: () => void;
-  onCycleCamera: () => void;
   onOpenSettings: () => void;
   onRestart: () => void;
   onSaveCheckpoint: () => void;
@@ -52,12 +51,14 @@ interface GameHUDProps {
 }
 
 const FLOOR_NAME: Record<FloorLevel, string> = {
+  2: 'Second Floor',
   1: 'First Floor',
   0: 'Ground Floor',
   '-1': 'Basement',
 };
 
 const FLOOR_SHORT: Record<FloorLevel, string> = {
+  2: '2F',
   1: '1F',
   0: 'GF',
   '-1': 'B1',
@@ -108,7 +109,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onTouchSprint,
   onToggleFlashlight,
   onDropItem,
-  onCycleCamera,
   onOpenSettings,
   onRestart,
   onSaveCheckpoint,
@@ -223,7 +223,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           onInteract={onInteractClick}
           onToggleFlashlight={onToggleFlashlight}
           onDropItem={onDropItem}
-          onCycleCamera={onCycleCamera}
           onToggleMap={onToggleMap}
           onToggleTalkMenu={onToggleTalkMenu}
         />
@@ -728,9 +727,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               {isTouchDevice ? (
                 <>
                   <p>Bottom-Left Joystick — Walk, Strafe &amp; Move Diagonally</p>
-                  <p>Swipe Screen — Rotate Third-Person Camera</p>
+                  <p>Swipe Screen — Rotate First-Person Camera</p>
                   <p>Bottom-Right — Use/Pick Up, Run, Torch &amp; Drop</p>
-                  <p>Top-Center — Camera Distance, Talk &amp; 3-Floor Map</p>
+                  <p>Top-Center — Talk &amp; 3-Floor Map</p>
                   <p>Bottom Bag Pill — Expand / Collapse 3-Slot Inventory</p>
                 </>
               ) : (
@@ -740,7 +739,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <p>Shift — Sprint (Attracts Manjulika)</p>
                   <p>E — Open Doors, Pick Up Relics, Hide in Almirahs, Offer at Havan Kund</p>
                   <p>F — Toggle Torch · M — 3-Floor Haveli Map · V — Talk to Manjulika</p>
-                  <p>C / Mouse Scroll — Camera Distance (Close / Normal / Wide)</p>
                   <p>1 / 2 / 3 — Select Inventory Slot · G — Drop Item</p>
                 </>
               )}

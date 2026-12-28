@@ -662,6 +662,15 @@ export class HorrorAudioEngine {
     }
 
     src.onended = () => {
+      try {
+        src.disconnect();
+        hp.disconnect();
+        mudCut.disconnect();
+        presence.disconnect();
+        dryGain.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes
+      }
       if (this.voiceToken === myToken) {
         this.activeVoiceNodes = [];
         this.activeVoiceGain = null;
@@ -944,17 +953,29 @@ export class HorrorAudioEngine {
       if (buf) {
         this.playDecodedVoiceBuffer(buf, proximity, expectedToken);
       } else {
-        this.playFallbackBreathSob(proximity);
+        this.playFallbackBreathSob(proximity, expectedToken);
       }
     });
 
     return proximity > 0.2 ? clip.subtitle : null;
   }
 
-  private playFallbackBreathSob(proximity: number): void {
+  private playFallbackBreathSob(proximity: number, expectedToken?: number): void {
     if (!this.ctx || !this.voiceBus || this.volumes.muted || this.paused) return;
+    if (expectedToken !== undefined && expectedToken !== this.voiceToken) return;
+    // Cancel any previous voice or sob so fallback breaths never overlap
+    this.stopActiveVoice();
+    const myToken = this.voiceToken;
     const now = this.ctx.currentTime;
     const vol = Math.min(0.22, 0.06 + proximity * 0.16);
+    const masterSobGain = this.ctx.createGain();
+    masterSobGain.gain.value = 1;
+    if (this.voiceDistanceFilter) {
+      masterSobGain.connect(this.voiceDistanceFilter);
+    } else {
+      masterSobGain.connect(this.voiceBus);
+    }
+    const createdNodes: AudioBufferSourceNode[] = [];
     [0, 0.62].forEach((offset, idx) => {
       if (!this.ctx || !this.voiceBus) return;
       const t = now + offset;
@@ -978,13 +999,33 @@ export class HorrorAudioEngine {
       gain.gain.value = vol;
       noise.connect(filter);
       filter.connect(gain);
-      if (this.voiceDistanceFilter) {
-        gain.connect(this.voiceDistanceFilter);
-      } else {
-        gain.connect(this.voiceBus);
-      }
+      gain.connect(masterSobGain);
+      noise.onended = () => {
+        try {
+          noise.disconnect();
+          filter.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore already-disconnected nodes
+        }
+        if (idx === 1) {
+          try {
+            masterSobGain.disconnect();
+          } catch {
+            // Ignore already-disconnected node
+          }
+          if (this.voiceToken === myToken) {
+            this.activeVoiceNodes = [];
+            this.activeVoiceGain = null;
+            this.speakingUntilMs = 0;
+          }
+        }
+      };
       noise.start(t);
+      createdNodes.push(noise);
     });
+    this.activeVoiceNodes = createdNodes;
+    this.activeVoiceGain = masterSobGain;
     this.speakingUntilMs = Math.max(this.speakingUntilMs, performance.now() + 1400);
   }
 
@@ -1011,7 +1052,7 @@ export class HorrorAudioEngine {
       if (buf) {
         this.playDecodedVoiceBuffer(buf, proximity, expectedToken);
       } else {
-        this.playFallbackBreathSob(proximity);
+        this.playFallbackBreathSob(proximity, expectedToken);
       }
     });
 
@@ -1028,7 +1069,7 @@ export class HorrorAudioEngine {
       if (buf) {
         this.playDecodedVoiceBuffer(buf, Math.max(0.65, proximity), expectedToken);
       } else {
-        this.playFallbackBreathSob(Math.max(0.55, proximity));
+        this.playFallbackBreathSob(Math.max(0.55, proximity), expectedToken);
       }
     });
     return line.subtitle;
@@ -1244,12 +1285,18 @@ export class HorrorAudioEngine {
 
   public dispose(): void {
     this.stopActiveVoice();
+    this.audioBufferCache.clear();
+    this.inFlightFetches.clear();
     if (this.started && this.ctx) {
       try {
         this.droneOsc1?.stop();
         this.droneOsc2?.stop();
         this.droneOsc3?.stop();
         this.windSource?.stop();
+        this.droneOsc1?.disconnect();
+        this.droneOsc2?.disconnect();
+        this.droneOsc3?.disconnect();
+        this.windSource?.disconnect();
         void this.ctx.close();
       } catch {
         // ignore close errors

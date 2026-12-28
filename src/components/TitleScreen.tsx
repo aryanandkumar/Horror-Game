@@ -15,6 +15,7 @@ interface TitleScreenProps {
 }
 
 const SAVE_FLOOR_LABEL: Record<FloorLevel, string> = {
+  2: 'Second Floor',
   1: 'First Floor',
   0: 'Ground Floor',
   '-1': 'Basement',
@@ -111,7 +112,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }}
       >
         <p className="mb-3 text-xs font-medium tracking-[0.22em] text-amber-400/90 uppercase">
-          Rajgarh Haveli · Third-Person Survival Horror
+          Rajgarh Haveli · First-Person Survival Horror
         </p>
 
         <h1 className="font-display text-5xl font-bold tracking-wide text-[#F6EFE6] sm:text-6xl lg:text-7xl text-balance">
@@ -290,7 +291,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     <li>Mouse / Drag — Camera Look</li>
                     <li>Shift — Sprint · F — Torch</li>
                     <li>E — Interact / Hide / Offer</li>
-                    <li>C / Scroll — Camera Distance</li>
                     <li>M — Map · V — Talk · 1–3 / G — Bag</li>
                   </ul>
                 </div>

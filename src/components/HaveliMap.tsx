@@ -4,6 +4,7 @@ import { HAVELI_ROOMS } from '../game/haveliMap';
 import { FloorLevel, HudSnapshot, RoomInfo } from '../game/types';
 
 const FLOOR_LABELS: Record<FloorLevel, { title: string; hindi: string }> = {
+  2: { title: 'Second Floor', hindi: 'Upar Ki Chhat' },
   1: { title: 'First Floor', hindi: 'Upar Ki Manzil' },
   0: { title: 'Ground Floor', hindi: 'Mukhya Manzil' },
   '-1': { title: 'Basement', hindi: 'Tahkhana' },
@@ -26,12 +27,22 @@ const DOOR_KEY_HINT: Record<string, string> = {
   door_base_kalajadu: 'Tahkhana Key',
 };
 
+function toSvgCoordX(val: number): number {
+  // World [-24, 24] -> SVG [0, 480] (10px per meter)
+  return (val + 24) * 10;
+}
+
+function toSvgCoordZ(val: number): number {
+  // World [-19, 47] -> SVG [0, 660] (10px per meter)
+  return (val + 19) * 10;
+}
+
 function toSvgCoord(val: number): number {
-  // World [-18.5, 18.5] -> SVG [0, 370] (10px per meter)
-  return (val + 18.5) * 10;
+  return (val + 24) * 10;
 }
 
 const FLOOR_SHORT: Record<FloorLevel, string> = {
+  2: '2F',
   1: '1F',
   0: 'GF',
   '-1': 'B1',
@@ -81,16 +92,16 @@ export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap, compact = 
       )}
 
       <svg
-        viewBox="0 0 370 370"
+        viewBox="0 0 480 660"
         className={`rounded border border-white/10 bg-[#08070a] ${
-          compact ? 'h-14 w-14' : 'h-20 w-20 sm:h-28 sm:w-28 lg:h-32 lg:w-32'
+          compact ? 'h-16 w-12' : 'h-24 w-20 sm:h-32 sm:w-24 lg:h-36 lg:w-28'
         }`}
         aria-label="Haveli Minimap"
       >
         {/* Rooms on active floor */}
         {floorRooms.map((r) => {
-          const x = toSvgCoord(r.minX);
-          const y = toSvgCoord(r.minZ);
+          const x = toSvgCoordX(r.minX);
+          const y = toSvgCoordZ(r.minZ);
           const w = (r.maxX - r.minX) * 10;
           const h = (r.maxZ - r.minZ) * 10;
           const isCurrent =
@@ -115,31 +126,39 @@ export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap, compact = 
         {/* Stairs */}
         {hud.currentFloor === 0 && (
           <>
-            <rect x={toSvgCoord(-5.4)} y={toSvgCoord(7.2)} width={24} height={86} fill="rgba(245, 158, 11, 0.22)" stroke="#d97706" strokeWidth={2} />
-            <text x={toSvgCoord(-4.2)} y={toSvgCoord(12)} textAnchor="middle" fill="#fbbf24" fontSize="14" fontWeight="bold">↑1F</text>
-            <rect x={toSvgCoord(3.0)} y={toSvgCoord(7.2)} width={24} height={86} fill="rgba(148, 163, 184, 0.22)" stroke="#94a3b8" strokeWidth={2} />
-            <text x={toSvgCoord(4.2)} y={toSvgCoord(12)} textAnchor="middle" fill="#cbd5e1" fontSize="14" fontWeight="bold">↓B1</text>
+            <rect x={toSvgCoordX(-5.4)} y={toSvgCoordZ(7.2)} width={24} height={86} fill="rgba(245, 158, 11, 0.22)" stroke="#d97706" strokeWidth={2} />
+            <text x={toSvgCoordX(-4.2)} y={toSvgCoordZ(12)} textAnchor="middle" fill="#fbbf24" fontSize="14" fontWeight="bold">↑1F</text>
+            <rect x={toSvgCoordX(3.0)} y={toSvgCoordZ(7.2)} width={24} height={86} fill="rgba(148, 163, 184, 0.22)" stroke="#94a3b8" strokeWidth={2} />
+            <text x={toSvgCoordX(4.2)} y={toSvgCoordZ(12)} textAnchor="middle" fill="#cbd5e1" fontSize="14" fontWeight="bold">↓B1</text>
           </>
         )}
         {hud.currentFloor === 1 && (
           <>
-            <rect x={toSvgCoord(-5.4)} y={toSvgCoord(7.2)} width={24} height={86} fill="rgba(245, 158, 11, 0.22)" stroke="#d97706" strokeWidth={2} />
-            <text x={toSvgCoord(-4.2)} y={toSvgCoord(12)} textAnchor="middle" fill="#fbbf24" fontSize="14" fontWeight="bold">↓GF</text>
+            <rect x={toSvgCoordX(-5.4)} y={toSvgCoordZ(7.2)} width={24} height={86} fill="rgba(245, 158, 11, 0.22)" stroke="#d97706" strokeWidth={2} />
+            <text x={toSvgCoordX(-4.2)} y={toSvgCoordZ(12)} textAnchor="middle" fill="#fbbf24" fontSize="14" fontWeight="bold">↓GF</text>
+            <rect x={toSvgCoordX(3.0)} y={toSvgCoordZ(7.2)} width={24} height={86} fill="rgba(245, 158, 11, 0.22)" stroke="#d97706" strokeWidth={2} />
+            <text x={toSvgCoordX(4.2)} y={toSvgCoordZ(12)} textAnchor="middle" fill="#fbbf24" fontSize="14" fontWeight="bold">↑2F</text>
+          </>
+        )}
+        {hud.currentFloor === 2 && (
+          <>
+            <rect x={toSvgCoordX(3.0)} y={toSvgCoordZ(7.2)} width={24} height={86} fill="rgba(245, 158, 11, 0.22)" stroke="#d97706" strokeWidth={2} />
+            <text x={toSvgCoordX(4.2)} y={toSvgCoordZ(12)} textAnchor="middle" fill="#fbbf24" fontSize="14" fontWeight="bold">↓1F</text>
           </>
         )}
         {hud.currentFloor === -1 && (
           <>
-            <rect x={toSvgCoord(3.0)} y={toSvgCoord(7.2)} width={24} height={86} fill="rgba(148, 163, 184, 0.22)" stroke="#94a3b8" strokeWidth={2} />
-            <text x={toSvgCoord(4.2)} y={toSvgCoord(12)} textAnchor="middle" fill="#cbd5e1" fontSize="14" fontWeight="bold">↑GF</text>
+            <rect x={toSvgCoordX(3.0)} y={toSvgCoordZ(7.2)} width={24} height={86} fill="rgba(148, 163, 184, 0.22)" stroke="#94a3b8" strokeWidth={2} />
+            <text x={toSvgCoordX(4.2)} y={toSvgCoordZ(12)} textAnchor="middle" fill="#cbd5e1" fontSize="14" fontWeight="bold">↑GF</text>
           </>
         )}
 
         {/* Havan Kund */}
         {hud.currentFloor === 0 && (
           <circle
-            cx={toSvgCoord(0)}
-            cy={toSvgCoord(0)}
-            r={11}
+            cx={toSvgCoordX(0)}
+            cy={toSvgCoordZ(0)}
+            r={12}
             fill="rgba(234, 88, 12, 0.45)"
             stroke="#fb923c"
             strokeWidth={2.5}
@@ -148,9 +167,9 @@ export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap, compact = 
 
         {/* Doors */}
         {floorDoors.map((d) => {
-          const dx = toSvgCoord(d.x);
-          const dz = toSvgCoord(d.z);
-          const color = d.locked ? '#ef4444' : d.isOpen ? '#22c55e' : '#eab308';
+          const dx = toSvgCoordX(d.x);
+          const dz = toSvgCoordZ(d.z);
+          const color = d.locked ? '#ef4444' : d.isOpen ? '#22c55e' : d.secret ? '#a855f7' : '#eab308';
           return d.axis === 'z' ? (
             <line key={d.id} x1={dx - 11} y1={dz} x2={dx + 11} y2={dz} stroke={color} strokeWidth={5} />
           ) : (
@@ -159,7 +178,7 @@ export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap, compact = 
         })}
 
         {/* Player Direction Arrow */}
-        <g transform={`translate(${px}, ${pz}) rotate(${rotDeg})`}>
+        <g transform={`translate(${toSvgCoordX(hud.playerX)}, ${toSvgCoordZ(hud.playerZ)}) rotate(${rotDeg})`}>
           <polygon points="0,-28 16,12 0,4 -16,12" fill="rgba(251, 191, 36, 0.2)" />
           <polygon points="0,-13 9,9 0,4 -9,9" fill="#fbbf24" stroke="#08070a" strokeWidth={2} />
         </g>
@@ -185,10 +204,10 @@ export const FullHaveliMapModal: React.FC<FullHaveliMapModalProps> = ({ hud, onC
   const rooms: RoomInfo[] = HAVELI_ROOMS.filter((r) => r.floor === selectedFloor);
   const doors = hud.mapDoors.filter((d) => d.floor === selectedFloor);
   const almirahs = ALMIRAH_MARKERS.filter((a) => a.floor === selectedFloor);
-  const px = toSvgCoord(hud.playerX);
-  const pz = toSvgCoord(hud.playerZ);
+  const px = toSvgCoordX(hud.playerX);
+  const pz = toSvgCoordZ(hud.playerZ);
   const rotDeg = -(hud.playerYaw * 180) / Math.PI;
-  const floors: FloorLevel[] = [1, 0, -1];
+  const floors: FloorLevel[] = [2, 1, 0, -1];
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-3 sm:p-6">
@@ -246,19 +265,19 @@ export const FullHaveliMapModal: React.FC<FullHaveliMapModalProps> = ({ hud, onC
         {/* Main Blueprint SVG + Floor Guide */}
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_240px] lg:gap-5">
           <div className="flex items-center justify-center rounded-lg border border-white/10 bg-[#09080b] p-2 sm:p-3">
-            <svg viewBox="0 0 370 370" className="h-[250px] w-[250px] sm:h-[360px] sm:w-[360px] lg:h-[400px] lg:w-[400px]">
+            <svg viewBox="0 0 480 660" className="h-[260px] w-[190px] sm:h-[380px] sm:w-[276px] lg:h-[420px] lg:w-[305px]">
               {/* Subtle Architectural Grid */}
               <defs>
                 <pattern id="haveliGrid" width="30" height="30" patternUnits="userSpaceOnUse">
                   <path d="M 30 0 L 0 0 0 30" fill="none" stroke="rgba(255,255,255,0.04)" strokeWidth="1" />
                 </pattern>
               </defs>
-              <rect width="370" height="370" fill="url(#haveliGrid)" />
+              <rect width="480" height="660" fill="url(#haveliGrid)" />
 
               {/* Rooms */}
               {rooms.map((r) => {
-                const x = toSvgCoord(r.minX);
-                const y = toSvgCoord(r.minZ);
+                const x = toSvgCoordX(r.minX);
+                const y = toSvgCoordZ(r.minZ);
                 const w = (r.maxX - r.minX) * 10;
                 const h = (r.maxZ - r.minZ) * 10;
                 const isPlayerRoom =
@@ -296,31 +315,47 @@ export const FullHaveliMapModal: React.FC<FullHaveliMapModalProps> = ({ hud, onC
               {(selectedFloor === 0 || selectedFloor === 1) && (
                 <g>
                   <rect
-                    x={toSvgCoord(-5.4)}
-                    y={toSvgCoord(7.2)}
+                    x={toSvgCoordX(-5.4)}
+                    y={toSvgCoordZ(7.2)}
                     width={24}
                     height={86}
                     fill="rgba(245, 158, 11, 0.18)"
                     stroke="#d97706"
                     strokeWidth={1.8}
                   />
-                  <text x={toSvgCoord(-4.2)} y={toSvgCoord(11.5)} textAnchor="middle" fill="#fbbf24" fontSize="9" fontWeight="bold">
+                  <text x={toSvgCoordX(-4.2)} y={toSvgCoordZ(11.5)} textAnchor="middle" fill="#fbbf24" fontSize="9" fontWeight="bold">
                     {selectedFloor === 0 ? '↑ TO 1F' : '↓ TO GF'}
+                  </text>
+                </g>
+              )}
+              {(selectedFloor === 1 || selectedFloor === 2) && (
+                <g>
+                  <rect
+                    x={toSvgCoordX(3.0)}
+                    y={toSvgCoordZ(7.2)}
+                    width={24}
+                    height={86}
+                    fill="rgba(245, 158, 11, 0.18)"
+                    stroke="#d97706"
+                    strokeWidth={1.8}
+                  />
+                  <text x={toSvgCoordX(4.2)} y={toSvgCoordZ(11.5)} textAnchor="middle" fill="#fbbf24" fontSize="9" fontWeight="bold">
+                    {selectedFloor === 1 ? '↑ TO 2F' : '↓ TO 1F'}
                   </text>
                 </g>
               )}
               {(selectedFloor === 0 || selectedFloor === -1) && (
                 <g>
                   <rect
-                    x={toSvgCoord(3.0)}
-                    y={toSvgCoord(7.2)}
+                    x={toSvgCoordX(3.0)}
+                    y={toSvgCoordZ(7.2)}
                     width={24}
                     height={86}
                     fill="rgba(148, 163, 184, 0.18)"
                     stroke="#94a3b8"
                     strokeWidth={1.8}
                   />
-                  <text x={toSvgCoord(4.2)} y={toSvgCoord(11.5)} textAnchor="middle" fill="#cbd5e1" fontSize="9" fontWeight="bold">
+                  <text x={toSvgCoordX(4.2)} y={toSvgCoordZ(11.5)} textAnchor="middle" fill="#cbd5e1" fontSize="9" fontWeight="bold">
                     {selectedFloor === 0 ? '↓ TO B1' : '↑ TO GF'}
                   </text>
                 </g>
@@ -329,8 +364,8 @@ export const FullHaveliMapModal: React.FC<FullHaveliMapModalProps> = ({ hud, onC
               {/* Havan Kund */}
               {selectedFloor === 0 && (
                 <g>
-                  <circle cx={toSvgCoord(0)} cy={toSvgCoord(0)} r={12} fill="rgba(234, 88, 12, 0.4)" stroke="#fb923c" strokeWidth={2} />
-                  <text x={toSvgCoord(0)} y={toSvgCoord(1.8)} textAnchor="middle" fill="#fed7aa" fontSize="8">
+                  <circle cx={toSvgCoordX(0)} cy={toSvgCoordZ(0)} r={12} fill="rgba(234, 88, 12, 0.4)" stroke="#fb923c" strokeWidth={2} />
+                  <text x={toSvgCoordX(0)} y={toSvgCoordZ(1.8)} textAnchor="middle" fill="#fed7aa" fontSize="8">
                     Havan Kund
                   </text>
                 </g>
@@ -340,8 +375,8 @@ export const FullHaveliMapModal: React.FC<FullHaveliMapModalProps> = ({ hud, onC
               {almirahs.map((a, idx) => (
                 <rect
                   key={idx}
-                  x={toSvgCoord(a.x) - 5}
-                  y={toSvgCoord(a.z) - 5}
+                  x={toSvgCoordX(a.x) - 5}
+                  y={toSvgCoordZ(a.z) - 5}
                   width={10}
                   height={10}
                   fill="#6b4226"
@@ -352,9 +387,9 @@ export const FullHaveliMapModal: React.FC<FullHaveliMapModalProps> = ({ hud, onC
 
               {/* Doors */}
               {doors.map((d) => {
-                const dx = toSvgCoord(d.x);
-                const dz = toSvgCoord(d.z);
-                const color = d.locked ? '#ef4444' : d.isOpen ? '#22c55e' : '#eab308';
+                const dx = toSvgCoordX(d.x);
+                const dz = toSvgCoordZ(d.z);
+                const color = d.locked ? '#ef4444' : d.isOpen ? '#22c55e' : d.secret ? '#a855f7' : '#eab308';
                 return d.axis === 'z' ? (
                   <line key={d.id} x1={dx - 11} y1={dz} x2={dx + 11} y2={dz} stroke={color} strokeWidth={4.5} />
                 ) : (

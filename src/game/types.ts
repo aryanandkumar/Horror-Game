@@ -9,7 +9,7 @@ export type GamePhase =
 
 export type Difficulty = 'normal' | 'nightmare';
 
-export type FloorLevel = -1 | 0 | 1;
+export type FloorLevel = -1 | 0 | 1 | 2;
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
@@ -124,6 +124,8 @@ export const ITEM_CATALOG: Record<ItemId, ItemMeta> = {
 };
 
 export type RoomId =
+  | 'exterior_road'
+  | 'exterior_courtyard'
   | 'aangan'
   | 'shayan'
   | 'darbar'
@@ -133,13 +135,19 @@ export type RoomId =
   | 'natya'
   | 'pustakalaya'
   | 'sanctum'
+  | 'secret_library_alcove'
+  | 'secret_west_passage'
   | 'upper_gallery'
   | 'rani_kaksha'
   | 'sangeet_sabha'
   | 'purani_chhat'
+  | 'second_terrace'
+  | 'second_library'
+  | 'second_secret_chamber'
   | 'tahkhana_hall'
   | 'kala_jadu'
-  | 'purana_cell';
+  | 'purana_cell'
+  | 'secret_crypt';
 
 export interface RoomInfo {
   id: RoomId;
@@ -160,6 +168,7 @@ export interface MapDoorInfo {
   floor: FloorLevel;
   locked: boolean;
   sealed?: boolean;
+  secret?: boolean;
   isOpen: boolean;
 }
 

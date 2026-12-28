@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
-  Camera,
   EyeOff,
   Flashlight,
   Hand,
@@ -69,7 +68,6 @@ interface MobileControlsProps {
   onInteract: () => void;
   onToggleFlashlight: () => void;
   onDropItem: () => void;
-  onCycleCamera: () => void;
   onToggleMap: () => void;
   onToggleTalkMenu: () => void;
 }
@@ -82,7 +80,6 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onInteract,
   onToggleFlashlight,
   onDropItem,
-  onCycleCamera,
   onToggleMap,
   onToggleTalkMenu,
 }) => {
@@ -132,14 +129,22 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
   const handleLookMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (lookPointerIdRef.current !== e.pointerId) return;
-    const dx = e.clientX - lookLastRef.current.x;
-    const dy = e.clientY - lookLastRef.current.y;
+    const rawDx = e.clientX - lookLastRef.current.x;
+    const rawDy = e.clientY - lookLastRef.current.y;
     lookLastRef.current = { x: e.clientX, y: e.clientY };
+    // Clamp extreme jumps (e.g. pointer resume across edges)
+    const dx = Math.max(-140, Math.min(140, rawDx));
+    const dy = Math.max(-140, Math.min(140, rawDy));
     onLookDelta(dx * 1.15, dy * 1.05);
   };
 
   const handleLookUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (lookPointerIdRef.current !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture already released
+    }
     lookPointerIdRef.current = null;
   };
 
@@ -186,6 +191,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const handleJoyUp = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     if (joyPointerIdRef.current !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture already released
+    }
     joyPointerIdRef.current = null;
     setJoyActive(false);
     setKnob({ x: 0, y: 0 });
@@ -216,31 +226,20 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         onPointerMove={handleLookMove}
         onPointerUp={handleLookUp}
         onPointerCancel={handleLookUp}
+        onLostPointerCapture={handleLookUp}
         aria-label="Swipe to rotate camera"
       />
 
-      {/* Top-Center Secondary Utility Strip: Cam, Talk, Map (low profile, zero crowding) */}
+      {/* Utility Controls: Talk & Map stacked cleanly below top-right controls area so center stays clear */}
       <div
-        className="fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-[#0d0b0e]/82 px-1.5 py-1 shadow-lg touch-none"
-        style={{ top: 'max(8px, env(safe-area-inset-top))' }}
+        className="fixed z-30 flex items-center gap-1.5 rounded-full border border-white/15 bg-[#0d0b0e]/84 px-1.5 py-1 shadow-lg touch-none"
+        style={{
+          top: 'max(8px, env(safe-area-inset-top))',
+          left: '50%',
+          transform: 'translateX(-50%)',
+        }}
         onPointerDown={stopProp}
       >
-        {!hud.isHiding && (
-          <button
-            type="button"
-            onPointerDown={stopProp}
-            onClick={(e) => {
-              e.stopPropagation();
-              onCycleCamera();
-            }}
-            aria-label="Switch camera distance"
-            className="flex h-7 items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 text-[10px] font-medium text-[#EAE2D6] active:scale-95 active:border-amber-400"
-          >
-            <Camera className="h-3 w-3 text-amber-300" />
-            <span>Cam</span>
-          </button>
-        )}
-
         <button
           type="button"
           onPointerDown={stopProp}
@@ -249,7 +248,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             onToggleTalkMenu();
           }}
           aria-label="Talk to Manjulika"
-          className="flex h-7 items-center gap-1 rounded-full border border-red-500/30 bg-[#180b0e]/90 px-2 text-[10px] font-medium text-red-100 active:scale-95 active:border-red-400"
+          className="flex h-7 items-center gap-1 rounded-full border border-red-500/30 bg-[#180b0e]/90 px-2.5 text-[10px] font-medium text-red-100 active:scale-95 active:border-red-400"
         >
           <MessageSquare className="h-3 w-3 text-red-400" />
           <span>Talk</span>
@@ -263,20 +262,20 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             onToggleMap();
           }}
           aria-label="Open Map"
-          className="flex h-7 items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 text-[10px] font-medium text-[#EAE2D6] active:scale-95 active:border-amber-400"
+          className="flex h-7 items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2.5 text-[10px] font-medium text-[#EAE2D6] active:scale-95 active:border-amber-400"
         >
           <MapIcon className="h-3 w-3 text-amber-300" />
           <span>Map</span>
         </button>
       </div>
 
-      {/* Bottom-Left: Compact Virtual Movement Joystick (safe-area anchored) */}
+      {/* Bottom-Left: Responsive Virtual Movement Joystick (safe-area anchored) */}
       {!hud.isHiding && (
         <div
           className="fixed z-30 flex items-center justify-center touch-none"
           style={{
             left: 'max(14px, env(safe-area-inset-left))',
-            bottom: 'max(12px, env(safe-area-inset-bottom))',
+            bottom: 'max(14px, env(safe-area-inset-bottom))',
           }}
         >
           <div
@@ -284,9 +283,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             onPointerMove={handleJoyMove}
             onPointerUp={handleJoyUp}
             onPointerCancel={handleJoyUp}
-            className={`relative flex h-24 w-24 items-center justify-center rounded-full border-2 bg-[#0d0b0e]/68 transition-colors md:h-28 md:w-28 ${
+            onLostPointerCapture={handleJoyUp}
+            className={`relative flex items-center justify-center rounded-full border-2 bg-[#0d0b0e]/68 transition-colors ${
               joyActive ? 'border-amber-400/80' : 'border-white/22'
             }`}
+            style={{
+              width: 'clamp(76px, 21vh, 112px)',
+              height: 'clamp(76px, 21vh, 112px)',
+            }}
             aria-label="Movement Joystick"
           >
             {/* Subtle directional ticks */}
